@@ -105,6 +105,7 @@ export class KmsService implements IKmsService {
   private keyMaterialProvider: KeyMaterialProvider<EntityKeysSet>;
   private wrappedKeyRepository?: WrappedKeyRepository;
   private envelopeAdapter: KmsEnvelopeAdapter;
+  private readonly readLegacyTenant?: import('./legacy-public-tenant-artifacts').LegacyTenantRegistrationReader;
   private isHostInitialized: boolean = false;
 
   constructor(
@@ -114,6 +115,7 @@ export class KmsService implements IKmsService {
       keyMaterialProvider?: KeyMaterialProvider<EntityKeysSet>;
       wrappedKeyRepository?: WrappedKeyRepository;
       envelopeAdapter?: KmsEnvelopeAdapter;
+      readLegacyTenant?: import('./legacy-public-tenant-artifacts').LegacyTenantRegistrationReader;
     },
     ) {
     this.crypto = cryptographyService;
@@ -123,6 +125,7 @@ export class KmsService implements IKmsService {
     this.keyVersions = new Map();
     this.wrappedKeyRepository = options?.wrappedKeyRepository;
     this.envelopeAdapter = options?.envelopeAdapter || new InMemoryEnvelopeAdapter();
+    this.readLegacyTenant = options?.readLegacyTenant;
     this.keyMaterialProvider = options?.keyMaterialProvider || this.buildDefaultKeyMaterialProvider();
   }
 
@@ -724,6 +727,10 @@ export class KmsService implements IKmsService {
    */
   async unprotectConfidentialData<T>(doc: ConfidentialStorageDoc, entityVaultId: string): Promise<T> {
     this.checkInitialized();
+    if (entityVaultId === 'host' && this.readLegacyTenant) {
+      const archivedTenant = this.readLegacyTenant(doc);
+      if (archivedTenant) return archivedTenant as T;
+    }
     if (!doc.jwe || typeof doc.jwe !== 'object') {
       throw new Error('Document has no valid "jwe" property to unprotect.');
     }

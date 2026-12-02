@@ -9,7 +9,7 @@ import { jest } from '@jest/globals';
 import { createHash } from 'node:crypto';
 import express from 'express';
 import { createDiscoveryRouter } from '../../routes/discovery';
-import { createLegacyPublicTenantReader } from '../../services/legacy-public-tenant-artifacts';
+import { createLegacyPublicTenantReader, createLegacyTenantRegistrationReader } from '../../services/legacy-public-tenant-artifacts';
 import { DiscoveryService } from '../../services/DiscoveryService';
 import type { TenantsCacheManager } from '../../managers/TenantsCacheManager';
 import { testTenant1AlternateName, testTenant1DidWebHosted, testTenant1IdentifierUrn, testTenant1VaultId } from '../data/organization.data';
@@ -143,7 +143,13 @@ describe('Well-Known DID Discovery API', () => {
       })),
     } as unknown as jest.Mocked<Pick<IVaultRepository, 'get'>>;
     const fingerprint = createHash('sha256').update(ciphertext).digest('hex');
-    const read = createLegacyPublicTenantReader(vault, testTenant1VaultId, JSON.stringify({ [testTenant1VaultId]: fingerprint }));
+    const pins = JSON.stringify({ [testTenant1VaultId]: fingerprint });
+    const read = createLegacyPublicTenantReader(vault, testTenant1VaultId, pins);
+    const readRegistration = createLegacyTenantRegistrationReader(pins);
+    const archivedRecord = { id: testTenant1VaultId, status: 'active', sequence: 0, jwe: { ciphertext, iv: '_iv_', tag: '_tag_' } };
+    expect(readRegistration(archivedRecord)).toMatchObject({ didDocument: did });
+    expect(readRegistration({ ...archivedRecord, id: 'host' })).toBeUndefined();
+    expect(readRegistration({ ...archivedRecord, jwe: { ...archivedRecord.jwe, ciphertext: ciphertext + 'A' } })).toBeUndefined();
     await expect(read(request)).resolves.toMatchObject({ did });
     await expect(read({ ...request, jurisdiction: EXAMPLE_COVERAGE_SCOPE_EU })).resolves.toBeUndefined();
     vault.get.mockResolvedValueOnce({

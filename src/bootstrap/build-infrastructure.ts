@@ -23,12 +23,14 @@ import { DemoKmsService } from '../services/DemoKmsService';
 import { TenantsCacheManager } from '../managers/TenantsCacheManager';
 import { createEnvelopeAdapter } from '../services/envelope-adapter-factory';
 import { VaultWrappedKeyRepository } from '../services/wrapped-key-repository';
+import type { LegacyTenantRegistrationReader } from '../services/legacy-public-tenant-artifacts';
 
 export async function buildInfrastructure(options: {
   config: IServerConfig;
   hostCollectionName: string;
   /** Server bootstrap defers this until Fabric ledger protection is verified. */
   initializeKms?: boolean;
+  readLegacyTenant?: LegacyTenantRegistrationReader;
 }): Promise<{
   vaultRepository: IVaultRepository;
   storageAdapter: IStorageAdapter;
@@ -121,6 +123,7 @@ export async function buildInfrastructure(options: {
     kmsService = new KmsService(cryptographyService, tenantManager, {
       wrappedKeyRepository,
       envelopeAdapter,
+      readLegacyTenant: options.readLegacyTenant,
     });
     console.log('[GW-API] Using KmsService.');
   }

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.26.8] - 2026-12-02
+
+- Restore operational reads of explicitly pinned historical tenant registrations
+  for development recovery while retaining the host's existing key custody and
+  gateway verification policies.
+
 ## [1.26.7] - 2026-11-21
 
 - Restore read-only discovery of archived tenant DID documents and original
