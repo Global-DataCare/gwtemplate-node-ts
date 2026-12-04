@@ -1,3 +1,4 @@
+// Flow contract: reuse shared fixtures and preserve host keys and tenant storage protection.
 // TDD contract: write this test red first; make it green only with the complete real behavior.
 // src/__tests__/unit/services/KmsService.test.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
@@ -65,6 +66,26 @@ describe('KmsService', () => {
       wrappedKeyRepository,
       envelopeAdapter: new InMemoryEnvelopeAdapter(),
     });
+  });
+
+  it('loads a development-pinned legacy tenant through the original host custody boundary', async () => {
+    const record = { id: 'legacy-test-tenant', status: 'active', sequence: 0, jwe: { iv: '_iv_', tag: '_tag_', ciphertext: 'legacy' } };
+    const tenant = { claims: { name: 'Archived synthetic tenant' } };
+    const readLegacyTenant = jest.fn((doc: ConfidentialStorageDoc) => doc === record ? tenant : undefined);
+    const recoveryKms = new KmsService(mockCryptoService, mockTenantsCacheManager, Object.assign({
+      wrappedKeyRepository,
+      envelopeAdapter: new InMemoryEnvelopeAdapter(),
+    }, { readLegacyTenant }));
+    await recoveryKms.init();
+    try {
+      mockCryptoService.decrypt.mockRejectedValue(new Error('Invalid authentication tag length'));
+      await expect(recoveryKms.unprotectConfidentialData(record, 'host')).resolves.toEqual(tenant);
+      expect(mockCryptoService.decrypt).not.toHaveBeenCalled();
+      await expect(recoveryKms.unprotectConfidentialData({ ...record }, 'host')).rejects.toThrow('Invalid authentication tag length');
+      expect(readLegacyTenant).toHaveBeenCalledTimes(2);
+    } finally {
+      recoveryKms.destroy();
+    }
   });
 
   describe('provisionKeys', () => {

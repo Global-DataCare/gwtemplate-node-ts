@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- Accept ES256K activation presentations in both signature checks for
+  `Organization/_activate`. ICA credential and Clearing House receipt signature
+  policies continue to use their own approved algorithms. The explicitly
+  enabled legacy controller profile authenticates the ICA-signed representative
+  credential and verifies its key binding even when it carries an ISCO occupation.
+
+- Restore operational reads of explicitly pinned historical tenant registrations
+  for development recovery while retaining the host's existing key custody and
+  gateway verification policies.
+
 - Encrypt pending jobs and temporarily stored responses with authenticated
   encryption at the common queue boundary, including the memory backend.
 - Address Communication responses to the verified DIDComm message issuer.

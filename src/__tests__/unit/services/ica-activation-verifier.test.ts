@@ -9,6 +9,7 @@ import { HttpStatusCodes } from 'gdc-common-utils-ts/constants/http';
 import { toJwkThumbprintSha256Urn } from 'gdc-common-utils-ts/utils/jwk-thumbprint';
 import { DefaultActivationTrustAdapter } from '../../../adapters/activation-trust.adapter';
 import { buildActivationClearingHouse } from '../../../bootstrap/build-activation-clearing-house';
+import { verifyPinnedJwt } from '../../../services/ClearingHouseService';
 import { IcaCredentialStatusClient } from '../../../services/IcaCredentialStatusClient';
 import { buildDeterministicSignedJwt, deriveDeterministicEcJwkPair } from '../../utils/deterministic-jwt-fixtures';
 
@@ -21,17 +22,20 @@ describe('ICA activation without Fabric', () => {
   });
   afterEach(() => { process.env = { ...savedEnv }; });
   afterEach(async () => { for (const server of listeners.splice(0)) await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }); });
-  async function fixture(options: { expired?: boolean; noExpiry?: boolean; wrongKey?: boolean; tampered?: boolean; wrongAudience?: boolean; inactiveIssuer?: boolean } = {}) {
+  async function fixture(options: { expired?: boolean; noExpiry?: boolean; wrongKey?: boolean; tampered?: boolean; wrongAudience?: boolean; inactiveIssuer?: boolean; actorAlg?: 'ES256K'; legacy?: boolean; legacyDisabled?: boolean } = {}) {
     const now = Math.floor(Date.now() / 1000);
-    const actor = deriveDeterministicEcJwkPair({ seed: EXAMPLE_CONTROLLER_DID, purpose: 'ica-activation-actor' });
+    const actor = deriveDeterministicEcJwkPair({ seed: EXAMPLE_CONTROLLER_DID, purpose: 'ica-activation-actor', alg: options.actorAlg });
     const root = deriveDeterministicEcJwkPair({ seed: EXAMPLE_PROVIDER_ORGANIZATION_DID, purpose: 'ica-activation-root' });
     const organization: any = cloneExample(EXAMPLE_ORG_ACTIVATION_ORGANIZATION_CREDENTIAL);
     organization.credentialSubject.id = EXAMPLE_PROVIDER_ORGANIZATION_DID;
     const representative: any = cloneExample(EXAMPLE_ORG_ACTIVATION_LEGAL_REPRESENTATIVE_CREDENTIAL);
     const controller: any = cloneExample(EXAMPLE_ORG_ACTIVATION_CONTROLLER_CREDENTIAL);
-    controller.credentialSubject.owner.hasCredential = { material: toJwkThumbprintSha256Urn((options.wrongKey ? root : actor).publicJwk as any) };
+    const signingKeyBinding = { material: toJwkThumbprintSha256Urn((options.wrongKey ? root : actor).publicJwk as any) };
+    controller.credentialSubject.owner.hasCredential = signingKeyBinding;
+    if (options.legacy) representative.credentialSubject.hasCredential = signingKeyBinding;
     const credentials = [];
-    for (const input of [organization, representative, controller]) {
+    const inputs = options.legacy ? [organization, representative] : [organization, representative, controller];
+    for (const input of inputs) {
       const credential = { ...input, id: `urn:uuid:${randomUUID()}`, issuer: EXAMPLE_PROVIDER_ORGANIZATION_DID,
         issuanceDate: new Date((now - 60) * 1000).toISOString(), expirationDate: new Date((now + (options.expired ? -10 : 300)) * 1000).toISOString() };
       delete credential.proof;
@@ -41,7 +45,7 @@ describe('ICA activation without Fabric', () => {
       credentials.push({ ...credential, proof: { type: 'JsonWebSignature2020', verificationMethod: method, proofPurpose: 'assertionMethod', jws: `${signed.protected}..${signed.signature}` } });
     }
     if (options.tampered) credentials[0].credentialSubject = { ...credentials[0].credentialSubject, legalName: 'altered' };
-    const vp = await buildDeterministicSignedJwt({ seed: EXAMPLE_CONTROLLER_DID, purpose: 'ica-activation-actor', includePublicJwkInHeader: true,
+    const vp = await buildDeterministicSignedJwt({ seed: EXAMPLE_CONTROLLER_DID, purpose: 'ica-activation-actor', alg: options.actorAlg, includePublicJwkInHeader: true,
       payload: { iss: actor.publicJwk.kid!, sub: EXAMPLE_PROVIDER_ORGANIZATION_DID, aud: options.wrongAudience ? EXAMPLE_PROVIDER_ORGANIZATION_DID : EXAMPLE_CONTROLLER_DID, iat: now, exp: now + 120, jti: 'activation-verification', vp: { verifiableCredential: credentials.map(credential => JSON.stringify(credential)) } } });
     let status = 'good'; const checked: string[] = [];
     let origin: string;
@@ -65,16 +69,52 @@ describe('ICA activation without Fabric', () => {
     origin = `http://127.0.0.1:${address.port}`;
     const client = new IcaCredentialStatusClient({ allowLocalTestEndpoint: true, resolveEndpoint: () => `${origin}/ica/cds-ES/v1/health-care/network/credentials/{credentialType}/_status` });
     const verifier = buildActivationClearingHouse({ hostDid: EXAMPLE_CONTROLLER_DID,
+      allowLegacyRepresentativeBootstrap: options.legacy && !options.legacyDisabled,
       resolveIssuer: async () => ({ jwks: { keys: [root.publicJwk] }, status: options.inactiveIssuer ? 'inactive' : 'active' }),
       checkCredentialStatus: credential => client.check(credential),
     });
     return { verifier, request: { tenantDid: EXAMPLE_CONTROLLER_DID, vpToken: vp.compactToken, acrValues: ['urn:antifraud:acr:openid4vp:employee'] },
-      credentials, checked, setStatus: (value: string) => { status = value; } };
+      credentials, actorKey: actor.publicJwk, checked, setStatus: (value: string) => { status = value; } };
   }
   it('verifies the original three ICA credentials and reports no Fabric check', async () => {
     const f = await fixture();
     await expect(f.verifier.verifyVpToken(f.request)).resolves.toMatchObject({ ledgerVerified: false, trustChecks: { revocationChecked: true, issuerKeyStatusChecked: true, subjectKeyStatusChecked: true, onChainChecked: false } });
     expect(f.checked).toHaveLength(3);
+  });
+  it('verifies a signed ES256K activation presentation and checks the original ICA credentials', async () => {
+    const f = await fixture({ actorAlg: 'ES256K' });
+    const adapter = new DefaultActivationTrustAdapter(f.verifier);
+    const input = { networkMode: 'test', vpToken: f.request.vpToken, verifierTenantDid: EXAMPLE_CONTROLLER_DID,
+      organizationCredential: f.credentials[0], representativeCredential: f.credentials[1], controllerCredential: f.credentials[2] };
+    await expect(adapter.evaluate(input)).resolves.toMatchObject({
+      trustPolicy: { revocationChecked: true, issuerKeyStatusChecked: true, subjectKeyStatusChecked: true },
+    });
+    expect(f.checked).toHaveLength(3);
+  });
+  it('verifies the ES256K presentation of the ICA-bound legacy representative', async () => {
+    const f = await fixture({ actorAlg: 'ES256K', legacy: true });
+    const adapter = new DefaultActivationTrustAdapter(f.verifier);
+    await expect(adapter.evaluate({ networkMode: 'test', vpToken: f.request.vpToken, verifierTenantDid: EXAMPLE_CONTROLLER_DID,
+      organizationCredential: f.credentials[0], representativeCredential: f.credentials[1], allowLegacyRepresentativeBootstrap: true,
+    })).resolves.toMatchObject({ trustPolicy: { subjectKeyStatusChecked: true } });
+    expect(f.checked).toHaveLength(2);
+  });
+  it('requires the legacy profile for a presentation without a service controller credential', async () => {
+    const f = await fixture({ actorAlg: 'ES256K', legacy: true, legacyDisabled: true });
+    await expect(f.verifier.verifyVpToken(f.request)).rejects.toThrow('ICA activation credential set is incomplete');
+  });
+  it('requires the legacy representative to sign with the key bound by ICA', async () => {
+    const f = await fixture({ actorAlg: 'ES256K', legacy: true, wrongKey: true });
+    await expect(f.verifier.verifyVpToken(f.request)).rejects.toThrow('ICA-authorized controller key does not match');
+  });
+  it('rejects an ES256K signer whose key differs from the ICA controller binding', async () => {
+    const f = await fixture({ actorAlg: 'ES256K', wrongKey: true });
+    await expect(f.verifier.verifyVpToken(f.request)).rejects.toThrow('ICA-authorized controller key does not match');
+  });
+  it('keeps ES256K outside the default pinned issuer JWT policy', async () => {
+    const f = await fixture({ actorAlg: 'ES256K' });
+    await expect(verifyPinnedJwt(f.request.vpToken, { keys: [f.actorKey] }, f.actorKey.kid!, Math.floor(Date.now() / 1000)))
+      .rejects.toThrow('Unsupported signed Clearing House JWT algorithm');
   });
   it.each(['test', 'local-network', 'test-network', 'network'] as const)('activates an ICA-authorized first controller in %s without claiming a Fabric check', async networkMode => {
     process.env.SECURITY_MODE = 'strict'; process.env.NETWORK_MODE = networkMode;

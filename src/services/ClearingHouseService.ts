@@ -32,18 +32,24 @@ export interface IClearingHouseService {
   verifyVpToken(request: ClearingHouseVerificationRequest): Promise<ClearingHouseVerificationResult>;
 }
 
-const SIGNATURE_ALGORITHMS = ['ES256', 'ES384', 'ES512', 'RS256', 'PS256', 'EdDSA', 'ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'];
+const SIGNATURE_ALGORITHMS: ReadonlySet<string> = new Set(['ES256', 'ES384', 'ES512', 'RS256', 'PS256', 'EdDSA', 'ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']);
 
 /** Verifies a pinned issuer's signature; embedded keys never establish trust. */
 export async function verifyPinnedJwt(
   compact: string, jwks: JSONWebKeySet, issuer: string, now: number,
-  options: { audience?: string; cryptography?: ICryptography; requireJwtTimes?: boolean; allowMissingKid?: boolean } = {},
+  options: {
+    audience?: string;
+    cryptography?: ICryptography;
+    requireJwtTimes?: boolean;
+    allowMissingKid?: boolean;
+    allowedAlgorithms?: ReadonlySet<string>;
+  } = {},
 ): Promise<JWTPayload> {
   const header = decodeProtectedHeader(compact);
   if (header.crit !== undefined || header.b64 === false) {
     throw new Error('Unsupported critical JWT extension or payload encoding.');
   }
-  if (!SIGNATURE_ALGORITHMS.includes(String(header.alg))) {
+  if (!(options.allowedAlgorithms ?? SIGNATURE_ALGORITHMS).has(String(header.alg))) {
     throw new Error('Unsupported signed Clearing House JWT algorithm.');
   }
   const keys = jwks.keys.filter(key => (header.kid ? key.kid === header.kid : options.allowMissingKid === true) && (!key.use || key.use === 'sig') && (!key.alg || key.alg === header.alg));
@@ -80,7 +86,7 @@ export async function verifyPinnedDetachedJws(bytes: Uint8Array, compact: string
   if (parts.length !== 3 || !parts[0] || parts[1] !== '' || !parts[2]) throw new Error('Invalid detached issuer signature.');
   const header = decodeProtectedHeader(compact);
   const algorithm = String(header.alg || '');
-  if (!SIGNATURE_ALGORITHMS.includes(algorithm) || (key.alg && key.alg !== algorithm) || (key.use && key.use !== 'sig')) throw new Error('Unsupported detached issuer signature algorithm or key.');
+  if (!SIGNATURE_ALGORITHMS.has(algorithm) || (key.alg && key.alg !== algorithm) || (key.use && key.use !== 'sig')) throw new Error('Unsupported detached issuer signature algorithm or key.');
   if (header.crit !== undefined && (!Array.isArray(header.crit) || header.crit.some(value => value !== 'b64')))
     throw new Error('Unsupported critical issuer signature extension.');
   if (algorithm.startsWith('ML-DSA-')) {

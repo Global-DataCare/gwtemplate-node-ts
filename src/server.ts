@@ -85,7 +85,7 @@ import {
 } from './adapters/replay-protection-store';
 import { getConfig, resetServerConfig } from './config/server-config';
 import { bootstrapHost } from './bootstrap/host-bootstrap';
-import { createLegacyPublicTenantReader } from './services/legacy-public-tenant-artifacts';
+import { createLegacyPublicTenantReader, createLegacyTenantRegistrationReader } from './services/legacy-public-tenant-artifacts';
 import { resolveKmsProvider } from './services/envelope-adapter-factory';
 import { registerCoreRouters } from './bootstrap/register-core-routers';
 import { buildInfrastructure } from './bootstrap/build-infrastructure';
@@ -184,6 +184,10 @@ async function startServer(options?: StartServerOptions) {
   // --- DEPENDENCY INJECTION ---
   const storageScope = resolveStorageScope();
   const legacyPublicTenantPins = process.env.LEGACY_PUBLIC_TENANT_REGISTRY_PINS;
+  const readLegacyTenant = process.env.DEV_READ_LEGACY_TENANT_REGISTRATIONS === 'true';
+  if (readLegacyTenant && (process.env.DEPLOYMENT_ENV !== 'dev' || !legacyPublicTenantPins)) {
+    throw new Error('Legacy operational tenant recovery requires a development deployment with pinned records.');
+  }
   if (legacyPublicTenantPins && (
     config.nodeEnv !== 'staging' || config.networkMode !== 'test' || config.dbProvider !== 'firestore'
     || storageScope.layout !== 'legacy-v1' || resolveKmsProvider(config) !== 'local'
@@ -214,7 +218,14 @@ async function startServer(options?: StartServerOptions) {
     logger,
     tenantManager,
     kmsService,
-  } = await buildInfrastructure({ config, hostCollectionName, initializeKms: false });
+  } = await buildInfrastructure({
+    config,
+    hostCollectionName,
+    initializeKms: false,
+    ...(readLegacyTenant && legacyPublicTenantPins
+      ? { readLegacyTenant: createLegacyTenantRegistrationReader(legacyPublicTenantPins) }
+      : {}),
+  });
   const legacyPublicTenantReader = legacyPublicTenantPins
     ? createLegacyPublicTenantReader(vaultRepository, hostCollectionName, legacyPublicTenantPins)
     : undefined;
