@@ -219,6 +219,15 @@ describe('CommunicationManager Unit Tests', () => {
       };
     }
 
+    it('addresses the DIDComm response to the message issuer even with a different bearer issuer', async () => {
+      mockTenantsCacheManager.getTenantDid.mockResolvedValue(testServerDid as any);
+      const job = buildClinicalBatchJob([]);
+      job.content!.meta = { bearer: { jwt: { payload: { iss: testServerDid } } } } as any;
+      job.content!.body = { data: [] } as any;
+      const result = await communicationManager.process(job);
+      expect(result.aud).toBe(job.content!.iss);
+    });
+
     it('anchors one evidence array for every successful resource version and returns its transaction id', async () => {
       const previousDataChannel = process.env.LEDGER_DATA_CHANNEL_DEFAULT;
       const previousChaincode = process.env.FHIR_VERSION_LEDGER_CHAINCODE;

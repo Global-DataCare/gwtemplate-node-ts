@@ -2,19 +2,30 @@
 
 ## [Unreleased]
 
-## [1.26.9] - 2026-12-04
-
 - Accept ES256K activation presentations in both signature checks for
   `Organization/_activate`. ICA credential and Clearing House receipt signature
   policies continue to use their own approved algorithms. The explicitly
   enabled legacy controller profile authenticates the ICA-signed representative
   credential and verifies its key binding even when it carries an ISCO occupation.
 
-## [1.26.8] - 2026-12-02
-
 - Restore operational reads of explicitly pinned historical tenant registrations
   for development recovery while retaining the host's existing key custody and
   gateway verification policies.
+
+- Encrypt pending jobs and temporarily stored responses with authenticated
+  encryption at the common queue boundary, including the memory backend.
+- Address Communication responses to the verified DIDComm message issuer.
+- Keep request content and unfiltered exception details out of parsing errors
+  and asynchronous OperationOutcome logging.
+- Return the complete stored proof set for an admitted host OrganizationCredential.
+- Pin the gateway image and its secure local test launcher to Node.js 26.14.0.
+
+- Publish the host's signed organization identity at `organization.json` and
+  preserve the original ICA credential when one is available.
+- Return archived participant JWTs in the W3C envelope without changing the
+  signed token.
+
+- Separate ICA organization JSON from the two participant-signed Gaia-X publications. Preserve pinned historical tenant read compatibility.
 
 ## [1.26.7] - 2026-11-21
 

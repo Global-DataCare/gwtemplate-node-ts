@@ -1,4 +1,4 @@
-// TDD contract: write this test red first; make it green only with the complete real behavior.
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // src/__tests__/integration/server.robustness.test.ts
 import { HttpRequestMethods } from 'gdc-common-utils-ts/constants/http';
 
@@ -51,7 +51,7 @@ describe('Server Robustness', () => {
       const logger = new ConsoleLogger();
       const handler = createGlobalErrorHandler(logger);
 
-      const err = new SyntaxError('Unexpected token } in JSON at position 10');
+      const err = new SyntaxError('Unexpected token inside private input');
       (err as any).body = '{"broken": }'; // Body-parser marks the error with a `body` property.
 
       const req = { path: '/host/cds-xx/v1/test/ping/standard/resource/_batch', method: HttpRequestMethods.Post } as any;
@@ -79,7 +79,7 @@ describe('Server Robustness', () => {
       expect(jsonBody.body.total).toBe(0);
       expect(jsonBody.body.issues.issue[0].severity).toBe('error');
       expect(jsonBody.body.issues.issue[0].code).toBe('invalid');
-      expect(jsonBody.body.issues.issue[0].diagnostics).toContain('Malformed JSON in request body');
+      expect(jsonBody.body.issues.issue[0].diagnostics).toBe('Malformed JSON in request body.');
     });
 
     it('should catch oversized request bodies and return a 413 response', async () => {

@@ -1,6 +1,8 @@
 // src/adapters/async-response-store.mem.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 
+import { QueueCipher } from './queue-cipher';
+
 /**
  * Represents the structure of a stored job result.
  */
@@ -37,20 +39,27 @@ export interface IAsyncResponseStore {
   delete(thid: string): void;
 }
 
-/**
- * An in-memory implementation of the IAsyncResponseStore.
- * Useful for development, testing, or single-instance deployments.
- * In a scaled environment, this would be replaced with Redis, Firestore, etc.
- */
-export class AsyncResponseStoreMem implements IAsyncResponseStore {
-  private store = new Map<string, StoredJob>();
+/** Low-level response storage can only receive an authenticated envelope. */
+type AsyncResponseStorage = Pick<Map<string, Buffer>, 'get' | 'set' | 'delete' | 'clear'>;
+
+export class EncryptedAsyncResponseStore implements IAsyncResponseStore {
+  private readonly cipher = new QueueCipher<StoredJob>();
+
+  constructor(private readonly store: AsyncResponseStorage) {}
 
   public get(thid: string): StoredJob | undefined {
-    return this.store.get(thid);
+    const envelope = this.store.get(thid);
+    if (!envelope) return undefined;
+    try {
+      return this.cipher.open(envelope, thid);
+    } catch {
+      console.error('Stored async response envelope could not be authenticated.');
+      return undefined;
+    }
   }
 
   public set(thid: string, value: StoredJob): void {
-    this.store.set(thid, value);
+    this.store.set(thid, this.cipher.seal(value, thid));
   }
 
   public delete(thid: string): void {
@@ -62,5 +71,11 @@ export class AsyncResponseStoreMem implements IAsyncResponseStore {
    */
   public clear(): void {
     this.store.clear();
+  }
+}
+
+export class AsyncResponseStoreMem extends EncryptedAsyncResponseStore {
+  constructor() {
+    super(new Map());
   }
 }

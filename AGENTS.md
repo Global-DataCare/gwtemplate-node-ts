@@ -17,7 +17,7 @@ Primary references:
 
 All Node/npm gates follow the repository
 [`preserve-workspace-node-runtime` skill](.codex/skills/preserve-workspace-node-runtime/SKILL.md),
-which is compatible with the canonical workspace Node.js 26.13.0 contract.
+which is compatible with the Gateway Core Node.js 26.14.0 pin.
 
 ## Scope Governance
 1. Keep core GW scope explicit and testable.
@@ -75,6 +75,17 @@ pre-change capture, deterministic reviewed plan, reconciler-only apply, audit
 record and verified postconditions. If any artifact or authorization is absent,
 stop without mutating the network. Product-only lifecycle policy identifies the
 governor and never permits bypassing this contract.
+
+## Adapter-independent security
+
+Apply the workspace security contract to Core and all consumers. Enforce
+authorization, validation, tenant boundaries, encryption and integrity before
+delegating to a queue, storage or communications adapter. Provider-specific
+controls add protection. Review the payload crossing the boundary, the normal
+entry points, every configured adapter and failure paths. Prove common
+behavior with multiple adapter implementations and use real integration
+tests to verify each provider's own guarantees. An adapter choice must never
+permit a fallback to plaintext or bypass a required check.
 
 ## Naming Discipline
 1. Keep the common concept first and the specialization last.
