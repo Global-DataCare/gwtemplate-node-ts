@@ -139,6 +139,10 @@ function generateDefaultBusinessServices(sector: Sector): DidService[] {
     { sector, section: 'organization', format: 'org.schema' }, ['Catalog'], ['_publish', '_upsert', '_unpublish', '_history'],
   ));
 
+  services.push(createDidEndpointConfigFromSelector(
+    { sector, section: 'organization', format: 'org.w3.dcat' }, ['Catalog'], ['_upsert', '_unpublish'],
+  ));
+
   if (isFhir) {
     entityResources.push('Practitioner', 'PractitionerRole', 'Location');
     individualResources.push('Patient');

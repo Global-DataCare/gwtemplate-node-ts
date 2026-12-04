@@ -6,6 +6,8 @@ import { HttpRequestMethods } from 'gdc-common-utils-ts/constants/http';
 import { EXAMPLE_VERIFY_RESPONSE_ORG_PUBLIC_KEY_JWK } from 'gdc-common-utils-ts/examples/ica-verify-response';
 
 import { jest } from '@jest/globals';
+import { exampleExternalDataset as dataset, exampleExternalDataService as service } from '../data/public-offering.data';
+import { projectExternalDataset, readExternalDatasetSubmission } from '../../shared/external-dcat-catalogue';
 import { createHash } from 'node:crypto';
 import express from 'express';
 import { createDiscoveryRouter } from '../../routes/discovery';
@@ -37,6 +39,7 @@ import {
 } from 'gdc-common-utils-ts/examples/shared';
 import {
   buildGwCatalogArtifactPath,
+  buildGwCatalogDatasetPath,
   buildGwDspaceVersionWellKnownPath,
 } from 'gdc-common-utils-ts/utils/dataspace-protocol';
 import { NativeFhirFormats } from '../../constants/fhir-discovery';
@@ -105,6 +108,50 @@ describe('Well-Known DID Discovery API', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('links the tenant catalogue from the host and exposes only active imported dataset metadata', async () => {
+    const scope = parseTenantUrn(testTenant1IdentifierUrn)!;
+    const tenantPath = { tenantId: testTenant1AlternateName, ...scope };
+    const tenant = {
+      didDocument: { id: testTenant1DidWebHosted },
+      claims: {
+        [ClaimsOrganizationSchemaorg.alternateName]: testTenant1AlternateName,
+        [ClaimsOrganizationSchemaorg.legalName]: EXAMPLE_PROVIDER_LEGAL_NAME,
+        [ClaimsOrganizationSchemaorg.addressCountry]: scope.jurisdiction,
+        [ClaimsServiceSchemaorg.category]: scope.sector,
+      },
+    } as any;
+    mockTenantsCacheManager.getTenant.mockResolvedValue(tenant);
+    mockTenantsCacheManager.getDidDocument.mockResolvedValue({ id: EXAMPLE_HOSTING_OPERATOR_DID } as DidDocument);
+    mockTenantsCacheManager.listAutodiscoverableTenants.mockResolvedValue([tenant]);
+    const projected = projectExternalDataset(readExternalDatasetSubmission({ data: [dataset, service] })[0]!, tenant.didDocument.id);
+    const feed = { datasets: [projected.dataset], services: projected.services };
+    let published = true;
+    const isolated = express();
+    isolated.use(createDiscoveryRouter(mockTenantsCacheManager, discoveryService, mockKmsService, mockLogger,
+      mockVaultRepository, EXAMPLE_GATEWAY_PUBLIC_ORIGIN, undefined, {
+        read: async () => [],
+        hasPublications: async () => false,
+        hasDatasetPublications: async () => published,
+        readDatasets: async () => published ? feed : { datasets: [], services: [] },
+      }));
+    const tenantCatalog = buildGwCatalogArtifactPath(tenantPath);
+    const hostCatalog = buildGwCatalogArtifactPath({
+      participantId: 'host', jurisdiction: EXAMPLE_COVERAGE_SCOPE_EU, version: scope.version, hostNetwork: HostNetworkTypes.Test,
+    });
+    const get = (url: string) => invokeExpress(isolated, { method: HttpRequestMethods.Get, url });
+    expect(JSON.parse((await get(hostCatalog)).text)['dcat:catalog']).toEqual([
+      { '@id': new URL(tenantCatalog, EXAMPLE_GATEWAY_PUBLIC_ORIGIN).href },
+    ]);
+    const catalog = JSON.parse((await get(tenantCatalog)).text);
+    expect(catalog['dcat:dataset']).toContainEqual(projected.dataset);
+    expect(catalog['dcat:service']).toContainEqual(projected.services[0]);
+    const record = buildGwCatalogDatasetPath(tenantPath, dataset.id);
+    expect(JSON.parse((await get(record)).text)).toEqual(projected.dataset);
+    published = false;
+    expect((await get(record)).status).toBe(404);
+    expect(JSON.parse((await get(hostCatalog)).text)['dcat:catalog']).toBeUndefined();
   });
 
   it('serves archived public artifacts without admitting the tenant into the runtime registry', async () => {

@@ -10,7 +10,7 @@ import { VaultMemRepository } from '../../../database/repositories/vault/vault.m
 import { PublicOfferingCatalogManager } from '../../../managers/PublicOfferingCatalogManager';
 import { isRequestValid } from '../../../utils/request-validator';
 import { initializeTenantServicesConfig } from '../../../utils/services';
-import { exampleOffering as offering } from '../../data/public-offering.data';
+import { exampleExternalDataset as dataset, exampleExternalDataService as service, exampleOffering as offering } from '../../data/public-offering.data';
 
 const controller = 'did:web:controller.example';
 
@@ -21,11 +21,55 @@ function job(data: unknown[], tenantId = 'clinic', actor = controller, jurisdict
 }
 
 describe('PublicOfferingCatalogManager', () => {
+  it('publishes external datasets and withdraws them without changing product listings', async () => {
+    const repository = new VaultMemRepository();
+    const protectConfidentialData = jest.fn(async (doc: ConfidentialStorageDoc) => doc);
+    const status = 'active';
+    const manager = new PublicOfferingCatalogManager({
+      repository, protection: { protectConfidentialData, async protectAttributesNameAndValue() { return [{ name: "protected-name", value: "protected-value" }]; }, async unprotectConfidentialData<T>(doc: ConfidentialStorageDoc) { return doc.content as T; } },
+      tenantManager: {
+        tenantExists: async () => true,
+        getTenantJurisdiction: async () => 'CA-BC',
+        getCollectionName: async vaultId => `physical-${vaultId}`,
+        getTenant: async vaultId => ({ didDocument: { id: `did:web:${vaultId}.example`, controller: [controller] },
+          claims: { [ClaimsOrganizationSchemaorg.legalName]: 'Admitted organisation' }, meta: { tenantAuthorization: { status } } }),
+      },
+    });
+    const datasetId = dataset.id;
+    const serviceId = service.id;
+    const externalJob = { ...job([dataset, service]), format: 'org.w3.dcat', action: '_upsert' } as JobRequest;
+    await expect(manager.process(externalJob)).resolves.toMatchObject({ body: { total: 1 } });
+    expect(await manager.hasDatasetPublications('animal-care_clinic')).toBe(true);
+    expect(await manager.read('animal-care_clinic')).toEqual([]);
+    await expect(manager.process({ ...externalJob, content: { ...externalJob.content!, body: { data: [service] } } }))
+      .rejects.toThrow(/linked DataService/);
+    await expect(manager.process({ ...job([dataset], 'clinic', 'did:web:outsider.example'), format: 'org.w3.dcat', action: '_upsert' } as JobRequest))
+      .rejects.toThrow(/controller/);
+    await expect(manager.process(externalJob)).resolves.toMatchObject({ body: { total: 1 } });
+    const changed = { ...dataset, attributes: { ...dataset.attributes, description: offering.attributes.description } };
+    await expect(manager.process({ ...externalJob, content: { ...externalJob.content!, body: { data: [changed, service] } } }))
+      .resolves.toMatchObject({ body: { total: 1 } });
+    expect(protectConfidentialData).toHaveBeenCalledWith(expect.objectContaining({
+      content: { claims: expect.objectContaining({ 'dcterms:identifier': datasetId }) },
+      indexed: { attributes: [{ name: 'protected-name', value: 'protected-value' }] },
+    }), 'animal-care_clinic');
+    const discovery = await manager.readDatasets('animal-care_clinic');
+    expect(discovery.datasets).toEqual([expect.objectContaining({
+      '@id': datasetId, '@type': 'dcat:Dataset', 'dcterms:description': offering.attributes.description,
+    })]);
+    expect(discovery.services).toEqual([expect.objectContaining({ '@id': serviceId, 'dcat:servesDataset': { '@id': datasetId } })]);
+    await expect(manager.process({ ...externalJob, action: '_unpublish', content: { ...externalJob.content!, body: {
+      data: [{ type: 'Dataset', id: datasetId }],
+    } } })).resolves.toMatchObject({ body: { total: 1 } });
+    expect(await manager.readDatasets('animal-care_clinic')).toEqual({ datasets: [], services: [] });
+  });
+
   it.each(['health-care'])('advertises the Schema.org publication route for %s, and keeps DCAT operations separate', sector => {
     const services = initializeTenantServicesConfig(String(sector) as Sector);
     const request = { sector, section: 'organization', resourceType: 'Catalog', action: '_publish' };
     expect(isRequestValid(services, { ...request, format: 'org.schema' })).toBe(true);
     expect(isRequestValid(services, { ...request, format: 'org.w3.dcat' })).toBe(false);
+    expect(isRequestValid(services, { ...request, action: '_upsert', format: 'org.w3.dcat' })).toBe(true);
     expect(isRequestValid(services, { ...request, action: '_upsert', format: 'org.schema' })).toBe(true);
     expect(isRequestValid(services, { ...request, action: '_unpublish', format: 'org.schema' })).toBe(true);
     expect(isRequestValid(services, { ...request, action: '_history', format: 'org.schema' })).toBe(true);
@@ -37,7 +81,7 @@ describe('PublicOfferingCatalogManager', () => {
     const protectConfidentialData = jest.fn(async (doc: ConfidentialStorageDoc) => doc);
     let status = 'active';
     const manager = new PublicOfferingCatalogManager({
-      repository, protection: { protectConfidentialData, async unprotectConfidentialData<T>(doc: ConfidentialStorageDoc) { return doc.content as T; } },
+      repository, protection: { protectConfidentialData, async protectAttributesNameAndValue() { return [{ name: "protected-name", value: "protected-value" }]; }, async unprotectConfidentialData<T>(doc: ConfidentialStorageDoc) { return doc.content as T; } },
       tenantManager: {
         tenantExists: async () => true,
         getTenantJurisdiction: async () => 'CA-BC',

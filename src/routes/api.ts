@@ -1157,6 +1157,50 @@ export function createApiRouter(
    *       '200': { description: Completed with recorded versions or a typed error. }
    *       '202': { description: Pending. }
    *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.w3.dcat/Catalog/_upsert:
+   *   post:
+   *     tags: [Discovery]
+   *     summary: Publish or update external DCAT datasets and their access services
+   *     security: [{ BearerAuth: [] }]
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Accepted. Poll the Location URL. }
+   *       '401': { description: Authentication required. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.w3.dcat/Catalog/_upsert-response:
+   *   post:
+   *     tags: [Discovery]
+   *     summary: Read the external dataset publication result
+   *     responses:
+   *       '200': { description: Completed with a dataset count or a typed error. }
+   *       '202': { description: Pending. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.w3.dcat/Catalog/_unpublish:
+   *   post:
+   *     tags: [Discovery]
+   *     summary: Withdraw one published external dataset by its identifier
+   *     security: [{ BearerAuth: [] }]
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/x-www-form-urlencoded:
+   *           schema: { $ref: '#/components/schemas/SecureRequest' }
+   *     responses:
+   *       '202': { description: Accepted. Poll the Location URL. }
+   *       '401': { description: Authentication required. }
+   *
+   * /{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.w3.dcat/Catalog/_unpublish-response:
+   *   post:
+   *     tags: [Discovery]
+   *     summary: Read the external dataset publication result
+   *     responses:
+   *       '200': { description: Completed with a dataset count or a typed error. }
+   *       '202': { description: Pending. }
+   *
    * /host/cds-{jurisdiction}/v1/{sector}/registry/org.schema/Organization/_search:
    *   post:
    *     tags: [1.1 Organization Registration]
@@ -3823,6 +3867,8 @@ export function createApiRouter(
     const format = String(req.params.format || '').toLowerCase();
     const normalizedResourceType = String(resourceType || '').toLowerCase();
     const normalizedAction = String(action || '').trim();
+    const isOrganizationCatalogue = section === 'organization' && normalizedResourceType === 'catalog'
+      && (format === 'org.schema' || format === 'org.w3.dcat');
     const isLegacyHostOrganizationSubmit = tenantId === 'host'
       && section === 'registry'
       && format === 'org.schema'
@@ -4104,8 +4150,7 @@ export function createApiRouter(
             // 4a. Employee controllers resolve from their protected tenant DID.
             const employeeDoc = queryResult[0];
             employeeConfig ||= await kmsService.unprotectConfidentialData<EntityConfig>(employeeDoc, vaultId);
-            if (section === 'organization' && req.params.format === 'org.schema' && resourceType === 'Catalog'
-              && employeeConfig.didDocument?.id !== senderDid) {
+            if (isOrganizationCatalogue && employeeConfig.didDocument?.id !== senderDid) {
               throw new Error('The catalogue signing key does not belong to the registered controller.');
             }
             const signingVerificationMethod = employeeConfig.didDocument?.verificationMethod?.find(
@@ -4116,8 +4161,7 @@ export function createApiRouter(
             );
             senderSigningKey = signingVerificationMethod?.publicKeyJwk;
             senderEncryptionKey = encryptionVerificationMethod?.publicKeyJwk;
-            if (!senderEncryptionKey && section === 'organization' && req.params.format === 'org.schema'
-              && resourceType === 'Catalog' && /^[A-Za-z0-9_-]{43}$/u.test(senderEncryptionKeyId)) {
+            if (!senderEncryptionKey && isOrganizationCatalogue && /^[A-Za-z0-9_-]{43}$/u.test(senderEncryptionKeyId)) {
               // The registered DID uses a thumbprint URI, while some clients send its bare digest as skid.
               const canonicalMethod = employeeConfig.didDocument?.verificationMethod?.find((method: VerificationMethod) => {
                 const key = method.publicKeyJwk;
@@ -4372,7 +4416,13 @@ export function createApiRouter(
       String(resourceType || ''),
       normalizedAction,
     );
-    if (!usesHostCommercialOrderContract && !usesHostTenantLifecycleContract && !isRequestValid(tenantServices, { ...req.params, action })) {
+    // Older admitted tenants can already have the same controller actions in
+    // their persisted catalogue policy. Reuse that capability without rewriting their DID.
+    const inheritsCatalogueCapability = isOrganizationCatalogue && format === 'org.w3.dcat'
+      && ['_upsert', '_unpublish'].includes(normalizedAction)
+      && isRequestValid(tenantServices, { ...req.params, format: 'org.schema', action });
+    if (!usesHostCommercialOrderContract && !usesHostTenantLifecycleContract && !inheritsCatalogueCapability
+      && !isRequestValid(tenantServices, { ...req.params, action })) {
       console.error(`[API] Path/Role validation failed for ${req.originalUrl}. Tenant services found: ${!!tenantServices}.`);
       return sendDidcommEarlyError(
         req,

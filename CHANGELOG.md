@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Enable organizations to import public dataset and data-service metadata from
+  Ocean DDO catalogues for discovery within the data space. Preserve the
+  external dataset identifier and expose its access services in the tenant's
+  W3C DCAT catalogue alongside existing Schema.org products and services.
+  Registered controllers can update or withdraw imported entries.
+
 ## [1.26.11] - 2026-12-04
 
 - Accept the RFC 7638 SHA-256 thumbprint in controller Bearer JWTs when the

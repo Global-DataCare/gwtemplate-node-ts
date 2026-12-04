@@ -6,3 +6,18 @@ export const exampleOffering = {
       deliveryCountries: ['ES'], operationCountries: [], supportCountries: [], url: 'https://seller.example/product' }],
   },
 };
+
+
+// A single Ocean asset has the same DID before and after catalogue projection.
+const externalDatasetDid = 'did:op:external-catalogue-fixture';
+export const exampleExternalDataset = {
+  id: externalDatasetDid,
+  type: 'Dataset',
+  attributes: { identifier: externalDatasetDid, title: exampleOffering.attributes.name },
+};
+export const exampleExternalDataService = {
+  id: exampleExternalDataset.id + '#download',
+  type: 'DataService',
+  attributes: { serviceType: 'access', endpointURL: 'https://catalog.example/access' },
+  relationships: { servesDataset: { data: { type: exampleExternalDataset.type, id: exampleExternalDataset.id } } },
+};

@@ -11,6 +11,8 @@ import { isVerifiedBearerBoundToActorDid } from '../utils/authenticated-job-acto
 import { canonicalize } from '../utils/json-canon';
 import { getTenantVaultId } from '../utils/tenant';
 import { getTenantAuthorizationStatus } from '../utils/tenant-lifecycle';
+import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
+import { projectExternalDataset, readExternalDatasetReference, readExternalDatasetSubmission, type ExternalDatasetClaims } from '../shared/external-dcat-catalogue';
 import type { IJobProcessor } from './registry';
 
 type CatalogTenant = Readonly<{
@@ -21,6 +23,7 @@ type CatalogTenant = Readonly<{
 type Dependencies = Readonly<{
   repository: Pick<IVaultRepository, 'get' | 'getContainersInSection' | 'listContainersInSection' | 'put'>;
   protection: Readonly<{
+    protectAttributesNameAndValue: IKmsService['protectAttributesNameAndValue'];
     protectConfidentialData(doc: ConfidentialStorageDoc, vaultId: string): Promise<ConfidentialStorageDoc>;
     unprotectConfidentialData<T>(doc: ConfidentialStorageDoc, vaultId: string): Promise<T>;
   }>;
@@ -33,6 +36,7 @@ type Dependencies = Readonly<{
 }>;
 
 const section = 'public-offering-catalog';
+const datasetSection = 'public-external-dcat-datasets';
 const snapshotId = 'current';
 const legacyIndividualSection = 'public-offering-entries';
 const individualSection = 'public-offering-listings';
@@ -78,9 +82,11 @@ export class PublicOfferingCatalogManager implements IJobProcessor {
     const upsert = job.action === '_upsert';
     const history = job.action === '_history';
     const unpublish = job.action === '_unpublish';
-    if (job.section !== 'organization' || job.format !== 'org.schema' || job.resourceType !== 'Catalog'
-      || (!upsert && !unpublish && !history && job.action !== '_publish')) {
-      throw new ManagerError('Use the organization Schema.org catalogue publication route.', IssueType.NotSupported);
+    const externalDataset = job.format === 'org.w3.dcat';
+    const supportedAction = upsert || unpublish || (!externalDataset && (history || job.action === '_publish'));
+    if (job.section !== 'organization' || (job.format !== 'org.schema' && !externalDataset)
+      || job.resourceType !== 'Catalog' || !supportedAction) {
+      throw new ManagerError('Use a supported organization catalogue publication route.', IssueType.NotSupported);
     }
     if (!job.content?.thid || !job.tenantId || job.tenantId === 'host' || !job.sector || !job.jurisdiction) {
       throw new ManagerError('Catalogue publication requires an organization tenant route.', IssueType.Required);
@@ -111,6 +117,11 @@ export class PublicOfferingCatalogManager implements IJobProcessor {
       throw new ManagerError('Catalogue publication requires a signed controller request.', IssueType.Forbidden);
     }
     if (!actor || !controllers.includes(actor)) throw new ManagerError('Only the organization controller may publish its catalogue.', IssueType.Forbidden);
+
+    if (externalDataset) {
+      if (!tenant?.didDocument?.id) throw new ManagerError('The admitted organization has no catalogue publisher identity.', IssueType.Invalid);
+      return this.writeDatasets(job, collection, vaultId);
+    }
 
     if (history) {
       return this.receipt(job, 'org.schema.catalog-history', { versions: await this.readHistory(collection, vaultId, readReference(job.content.body)) });
@@ -152,6 +163,60 @@ export class PublicOfferingCatalogManager implements IJobProcessor {
       : [{ id: snapshotId, offerings }];
     await this.write(collection, vaultId, upsert ? individualSection : section, batches);
     return this.receipt(job, 'org.schema.catalog-publication', { total: offerings.length });
+  }
+
+  private async writeDatasets(job: JobRequest, collection: string, vaultId: string): Promise<IDecodedDidcommPayload> {
+    const body = job.content!.body;
+    if (job.action === '_unpublish') {
+      const id = digest(readExternalDatasetReference(body));
+      const previous = await this.deps.repository.get<ConfidentialStorageDoc>(collection, id, datasetSection);
+      if (!previous) throw new ManagerError('The dataset was not found.', IssueType.NotFound);
+      if (previous.status === 'active' &&
+        !await this.deps.repository.put(collection, [{ ...previous, status: 'inactive' }], datasetSection)) {
+        throw new ManagerError('The dataset could not be withdrawn.', IssueType.NoStore);
+      }
+      return this.receipt(job, 'org.w3.dcat.catalog-publication', { total: 1 });
+    }
+    const submissions = readExternalDatasetSubmission(body);
+    const documents = await Promise.all(submissions.map(async claims => {
+      const identifier = claims['dcterms:identifier'];
+      const attributes = await this.deps.protection.protectAttributesNameAndValue([
+        { name: 'dcterms:identifier', value: identifier, unique: true, type: 'uri' },
+      ], vaultId);
+      const current = await this.deps.protection.protectConfidentialData({
+        id: digest(identifier), status: 'active', sequence: 1, content: { claims }, indexed: { attributes },
+      }, vaultId);
+      // Preserve previous public metadata while keeping the lookup ID stable.
+      const version = digest(canonicalize(claims));
+      const { indexed: _index, ...historical } = current;
+      return [current, { ...historical, id: `history-${version}`, status: historicalStatus }];
+    }));
+    if (!await this.deps.repository.put(collection, documents.flat(), datasetSection)) {
+      throw new ManagerError('The datasets could not be persisted.', IssueType.NoStore);
+    }
+    return this.receipt(job, 'org.w3.dcat.catalog-publication', { total: submissions.length });
+  }
+
+  async hasDatasetPublications(vaultId: string): Promise<boolean> {
+    const collection = await this.deps.tenantManager.getCollectionName(vaultId);
+    return !!collection && (await this.deps.repository.listContainersInSection<ConfidentialStorageDoc>(
+      collection, datasetSection,
+    )).some(doc => doc.status === 'active');
+  }
+
+  async readDatasets(vaultId: string, identifier?: string) {
+    const collection = await this.deps.tenantManager.getCollectionName(vaultId);
+    const publisherDid = (await this.deps.tenantManager.getTenant(vaultId))?.didDocument?.id;
+    if (!collection || !publisherDid) return { datasets: [], services: [] };
+    const records = identifier === undefined
+      ? await this.deps.repository.getContainersInSection<ConfidentialStorageDoc>(collection, datasetSection)
+      : [await this.deps.repository.get<ConfidentialStorageDoc>(collection, digest(identifier), datasetSection)];
+
+    const publications = await Promise.all(records.flatMap(doc => doc?.status === 'active' ? [doc] : []).map(async doc => {
+      const content = await this.deps.protection.unprotectConfidentialData<{ claims: ExternalDatasetClaims }>(doc, vaultId);
+      return projectExternalDataset(content.claims, publisherDid);
+    }));
+    return { datasets: publications.map(item => item.dataset), services: publications.flatMap(item => item.services) };
   }
 
   private async write(collection: string, vaultId: string, targetSection: string, batches: readonly (CatalogContent & { id: string })[]) {

@@ -21,16 +21,12 @@ This is the v2 guide.
 
 ## Catalogue data from external publishers
 
-The publisher's BFF owns external publication and receives the resulting
-asset identifier. For a resolved Ocean DDO, use the
-[catalogue conversion guide](https://github.com/Global-DataCare/gdc-common-utils-ts#ocean-catalogue-exchange)
-to prepare the public `Dataset` and `DataService` entries. The BFF signs and
-sends the DIDComm message to an authorized receiver that supports that import.
-
-The host and tenant DSP `catalog/request` operations read the public
-discovery catalogue. A portal cannot use these operations to register or update
-an external dataset. The external dataset notification has no write operation
-in the current Gateway Core catalogue contract.
+The publisher's BFF publishes the external asset and receives its identifier.
+Use the [external dataset publication example](../docs-v1/02-API-AND-ENDPOINTS/02.I-TENANT-CATALOGUE-PUBLICATION.md#prepare-datasets-already-published-in-pontus-x)
+to import the reviewed `Dataset` and `DataService` metadata. The registered
+controller sends the publication to its tenant and checks the signed result.
+The tenant's public DSP catalogue then includes the records, and the host
+catalogue links the tenant's catalogue.
 
 Participant onboarding and credential updates continue through the documented
 [organization activation](./11-host-organization-activation.md) and

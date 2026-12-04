@@ -40,6 +40,7 @@ import { ClaimsOfferSchemaorg, ClaimsOrderSchemaorg } from 'gdc-common-utils-ts/
 import { buildUnsignedJwt } from 'gdc-common-utils-ts/utils/jwt';
 import { getTenantVaultId } from '../../utils/tenant';
 import { AuthRejection } from '../../utils/auth-rejection';
+import { exampleExternalDataset, exampleExternalDataService } from '../data/public-offering.data';
 
 /**
  * Transport security contract: encrypted post-DCR traffic resolves keys by
@@ -721,7 +722,12 @@ describe('SECURITY_MODE content-type gates', () => {
    * bootstrap kid blind indexes in place. An indexed miss may scan only the
    * resolved tenant scopes and must still match issuer plus both channel keys.
    */
-  it('resolves encrypted tenant traffic with historical stale DCR kid indexes', async () => {
+  it.each([
+    { route: 'entity/org.schema/Employee/_search', serviceSection: 'entity', serviceResource: 'employee',
+      action: '_search', data: [] },
+    { route: 'organization/org.w3.dcat/Catalog/_upsert', serviceSection: 'organization', serviceResource: 'Catalog',
+      action: '_upsert', data: [exampleExternalDataset, exampleExternalDataService] },
+  ])('resolves encrypted tenant traffic for $route with historical stale DCR kid indexes', async scenario => {
     process.env = {
       ...previousEnv,
       SECURITY_MODE: 'strict',
@@ -742,10 +748,10 @@ describe('SECURITY_MODE content-type gates', () => {
       findTenantVaultIdByIdentifierValue: jest.fn(),
       getCollectionName: jest.fn(async () => tenantCollection),
       getDidServiceConfig: jest.fn(async () => [{
-        id: '#entity:org.schema:employee:_search',
-        selector: { section: 'entity', format: 'org.schema' },
-        serviceEndpoint: 'employee',
-        actions: ['_search'],
+        id: `#${scenario.serviceSection}:org.schema:${scenario.serviceResource}:${scenario.action}`,
+        selector: { section: scenario.serviceSection, format: 'org.schema' },
+        serviceEndpoint: scenario.serviceResource,
+        actions: [scenario.action],
       }]),
       getTenant: jest.fn(async () => ({ status: 'active' })),
     };
@@ -756,7 +762,7 @@ describe('SECURITY_MODE content-type gates', () => {
           jws: { protected: { alg: 'ML-DSA-44', kid: signingKid }, signature: 'signature' },
           jwe: { header: { skid: encryptionKid } },
         },
-        body: { data: [] },
+        body: { data: scenario.data },
       } })),
       getHmacBase64Url: jest.fn(async (value: string, vaultId: string) => `${vaultId}:${value}`),
       unprotectConfidentialData: jest.fn(async () => ({ didDocument: {
@@ -776,7 +782,7 @@ describe('SECURITY_MODE content-type gates', () => {
     harness.cryptographyService.verifyDetachedJws.mockResolvedValue(true);
 
     const response = await request(harness.app)
-      .post(`/${tenantId}/cds-us/v1/onehealth-research/entity/org.schema/Employee/_search`)
+      .post(`/${tenantId}/cds-us/v1/onehealth-research/${scenario.route}`)
       .set('Content-Type', 'application/x-www-form-urlencoded')
       .set('Authorization', 'Bearer portal-token')
       .send({ request: 'compact-jwe' });
@@ -787,6 +793,7 @@ describe('SECURITY_MODE content-type gates', () => {
       expect.any(String),
     );
     expect(harness.cryptographyService.verifyDetachedJws).toHaveBeenCalled();
+    expect(harness.queueAdapter.addJob).toHaveBeenCalledTimes(1);
   });
 
   it('allows host organization _activate without bearer in demo mode', async () => {

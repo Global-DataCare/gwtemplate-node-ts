@@ -76,7 +76,7 @@ export function createDiscoveryRouter(
   vaultRepository: IVaultRepository,
   gatewayPublicUrl?: string,
   hostTerms?: Readonly<{ termsUrl?: string; termsSha256?: string }>,
-  offeringCatalog?: Pick<PublicOfferingCatalogManager, 'read' | 'hasPublications'>,
+  offeringCatalog?: Pick<PublicOfferingCatalogManager, 'read' | 'hasPublications' | 'readDatasets' | 'hasDatasetPublications'>,
   legacyPublicTenantReader?: LegacyPublicTenantReader,
 ): express.Router {
   const router = express.Router();
@@ -333,6 +333,7 @@ export function createDiscoveryRouter(
     hostingService?: ReturnType<typeof toServiceOfferingNode>,
     commercialServices: ReadonlyArray<Record<string, unknown>> = [],
     tenantCatalogs: ReadonlyArray<{ '@id': string }> = [],
+    external?: Awaited<ReturnType<PublicOfferingCatalogManager['readDatasets']>>,
   ) => ({
     '@context': {
       dcat: 'https://www.w3.org/ns/dcat#',
@@ -343,9 +344,9 @@ export function createDiscoveryRouter(
     '@id': `${catalogBaseUrl}`,
     '@type': 'dcat:Catalog',
     'dcat:service': [...datasets.flatMap((dataset) => buildServiceOfferings(dataset, publicOrigin).map(toServiceOfferingNode)),
-      ...(hostingService ? [hostingService] : []), ...commercialServices],
+      ...(hostingService ? [hostingService] : []), ...commercialServices, ...(external?.services ?? [])],
     ...(tenantCatalogs.length ? { 'dcat:catalog': tenantCatalogs } : {}),
-    'dcat:dataset': datasets.map((dataset) => ({
+    'dcat:dataset': [...datasets.map((dataset) => ({
       '@id': `${catalogBaseUrl}/datasets/${dataset.datasetId}`,
       '@type': 'dcat:Dataset',
       'dcterms:title': dataset.title,
@@ -363,7 +364,7 @@ export function createDiscoveryRouter(
       'odrl:hasPolicy': {
         '@type': 'odrl:Set',
       },
-    })),
+    })), ...(external?.datasets ?? [])],
   });
 
   const filterDatasets = (datasets: ProviderDataset[], filters: any): ProviderDataset[] => {
@@ -397,14 +398,20 @@ export function createDiscoveryRouter(
   const publishedTenantCatalogues = async (origin: string, candidates: ProviderDataset[]) => {
     if (!offeringCatalog) return [];
     const links = await Promise.all(candidates.map(async (tenant) => {
-      if (!tenant.alternateName || !tenant.sector || !tenant.jurisdiction
-        || !await offeringCatalog.hasPublications(getTenantVaultId(tenant.sector, tenant.alternateName))) return undefined;
+      if (!tenant.alternateName || !tenant.sector || !tenant.jurisdiction) return undefined;
+      const vaultId = getTenantVaultId(tenant.sector, tenant.alternateName);
+      if (!await offeringCatalog.hasPublications(vaultId) && !await offeringCatalog.hasDatasetPublications(vaultId)) return undefined;
       return { '@id': buildAbsoluteUrl(origin, buildGwCatalogArtifactPath({
         tenantId: tenant.alternateName, jurisdiction: tenant.jurisdiction, version: 'v1', sector: tenant.sector,
       })) };
     }));
     return links.filter(link => link !== undefined);
   };
+
+  const tenantPublishedDatasets = async (req: express.Request, vaultId: string, dataset: ProviderDataset, identifier?: string) =>
+    dataset.jurisdiction?.toUpperCase() === req.params.jurisdiction.toUpperCase()
+      ? offeringCatalog?.readDatasets(vaultId, identifier)
+      : undefined;
 
   const filterProviderDatasets = (datasets: ProviderDataset[]): ProviderDataset[] =>
     datasets.filter((dataset) => hasProviderServiceCapabilityClaim(dataset.serviceTypeClaim));
@@ -1623,7 +1630,8 @@ export function createDiscoveryRouter(
       sector: req.params.sector,
     }));
     const offerings = filtered.length ? await tenantCatalogueServices(req, res.locals.vaultId, dataset) : [];
-    res.set('Cache-Control', 'no-store').json(buildCatalog(catalogBaseUrl, publicOrigin, filtered, undefined, offerings));
+    const external = filtered.length ? await tenantPublishedDatasets(req, res.locals.vaultId, dataset) : undefined;
+    res.set('Cache-Control', 'no-store').json(buildCatalog(catalogBaseUrl, publicOrigin, filtered, undefined, offerings, [], external));
   });
 
   router.get(buildGwCatalogArtifactPath({
@@ -1647,7 +1655,8 @@ export function createDiscoveryRouter(
       sector: req.params.sector,
     }));
     const offerings = await tenantCatalogueServices(req, res.locals.vaultId, dataset);
-    res.set('Cache-Control', 'no-store').json(buildCatalog(catalogBaseUrl, publicOrigin, [dataset], undefined, offerings));
+    const external = await tenantPublishedDatasets(req, res.locals.vaultId, dataset);
+    res.set('Cache-Control', 'no-store').json(buildCatalog(catalogBaseUrl, publicOrigin, [dataset], undefined, offerings, [], external));
   });
 
   router.get(buildGwCatalogDatasetPath({
@@ -1661,7 +1670,12 @@ export function createDiscoveryRouter(
     }
     const tenantConfig = await tenantsCacheManager.getTenant(res.locals.vaultId);
     const dataset = toProviderDataset(tenantConfig);
-    if (!dataset || dataset.datasetId !== req.params.id) return res.status(404).type('text').send('Not Found');
+    if (!dataset) return res.status(404).type('text').send('Not Found');
+    if (dataset.datasetId !== req.params.id) {
+      const external = await tenantPublishedDatasets(req, res.locals.vaultId, dataset, req.params.id);
+      const match = external?.datasets.find(item => item['@id'] === req.params.id);
+      return match ? res.set('Cache-Control', 'no-store').json(match) : res.status(404).type('text').send('Not Found');
+    }
 
     const publicOrigin = buildPublicOrigin(req);
     const catalogBaseUrl = buildAbsoluteUrl(publicOrigin, buildGwCatalogCollectionPath({

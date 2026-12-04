@@ -3509,6 +3509,104 @@
         "x-profile": "core"
       }
     },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.w3.dcat/Catalog/_upsert": {
+      "post": {
+        "tags": [
+          "Discovery"
+        ],
+        "summary": "Publish or update external DCAT datasets and their access services",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the Location URL."
+          },
+          "401": {
+            "description": "Authentication required."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.w3.dcat/Catalog/_upsert-response": {
+      "post": {
+        "tags": [
+          "Discovery"
+        ],
+        "summary": "Read the external dataset publication result",
+        "responses": {
+          "200": {
+            "description": "Completed with a dataset count or a typed error."
+          },
+          "202": {
+            "description": "Pending."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.w3.dcat/Catalog/_unpublish": {
+      "post": {
+        "tags": [
+          "Discovery"
+        ],
+        "summary": "Withdraw one published external dataset by its identifier",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the Location URL."
+          },
+          "401": {
+            "description": "Authentication required."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
+    "/{tenantId}/cds-{jurisdiction}/v1/{sector}/organization/org.w3.dcat/Catalog/_unpublish-response": {
+      "post": {
+        "tags": [
+          "Discovery"
+        ],
+        "summary": "Read the external dataset publication result",
+        "responses": {
+          "200": {
+            "description": "Completed with a dataset count or a typed error."
+          },
+          "202": {
+            "description": "Pending."
+          }
+        },
+        "x-profile": "core"
+      }
+    },
     "/host/cds-{jurisdiction}/v1/{sector}/registry/org.schema/Organization/_search": {
       "post": {
         "tags": [
