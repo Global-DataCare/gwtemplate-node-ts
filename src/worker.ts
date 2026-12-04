@@ -29,26 +29,15 @@ export class Worker {
     this.kmsService = kmsService;
   }
 
-  /**
-   * Emits one structured error log for every failed bundle entry that carries
-   * an OperationOutcome. Logging happens before response encryption so 4xx/5xx
-   * diagnostics remain observable without decrypting the async result store.
-   */
-  private logResponseOperationOutcomes(jobName: string, job: JobRequest, payloadResponse: IDecodedDidcommPayload): void {
+  /** Logs only bounded status codes and entry positions before response encryption. */
+  private logResponseOperationOutcomes(payloadResponse: IDecodedDidcommPayload): void {
     const body = payloadResponse?.body as { data?: any[]; entry?: any[] } | undefined;
     const entries = Array.isArray(body?.data) ? body.data : (Array.isArray(body?.entry) ? body.entry : []);
     entries.forEach((entry, entryIndex) => {
-      const status = Number.parseInt(String(entry?.response?.status || ''), 10);
-      const outcome = entry?.response?.outcome;
-      if (status < 400 || status > 599 || !outcome) return;
-      console.error('[Worker] bundle entry OperationOutcome', {
-        jobName,
-        thid: job.content?.thid,
-        resourceType: entry?.resource?.resourceType || entry?.type || job.resourceType,
-        entryIndex,
-        status,
-        outcome,
-      });
+      const statusMatch = /^([45][0-9]{2})(?:$|\s)/.exec(String(entry?.response?.status ?? ''));
+      if (statusMatch && entry?.response?.outcome) {
+        console.error('[Worker] bundle entry OperationOutcome', { entryIndex, status: Number(statusMatch[1]) });
+      }
     });
   }
 
@@ -188,7 +177,7 @@ export class Worker {
       // 2. Delegate to the manager to get the plaintext response.
       const payloadResponse = await manager.process(job);
       this.normalizeBundleClaimsPlacement(jobName, payloadResponse.body);
-      this.logResponseOperationOutcomes(jobName, job, payloadResponse);
+      this.logResponseOperationOutcomes(payloadResponse);
       if (resourceType !== 'Subscription' && resourceType !== 'SubscriptionTopic') {
         await this.managers.subscriptionManager?.captureEvents?.(job, payloadResponse);
       }
@@ -241,7 +230,7 @@ export class Worker {
       return this.kmsService.encodeResponse(payloadResponse, recipientJwks, responseSenderVaultId);
       
     } catch (error: any) {
-      console.error(`[Worker Job '${jobName}' failed for thid ${job.content?.thid}]`, error.message);
+      console.error('[Worker] job processing failed.');
       
       const managerError = error instanceof ManagerError ? error : undefined;
       const errorBundle = createErrorBundle(managerError?.message || 'Gateway operation failed.', jobInfo?.action, job.content?.body?.data?.[0]?.type);

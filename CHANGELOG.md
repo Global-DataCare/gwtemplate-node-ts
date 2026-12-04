@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Encrypt pending jobs and temporarily stored responses with authenticated
+  encryption at the common queue boundary, including the memory backend.
+- Address Communication responses to the verified DIDComm message issuer.
+- Keep request content and unfiltered exception details out of parsing errors
+  and asynchronous OperationOutcome logging.
+- Return the complete stored proof set for an admitted host OrganizationCredential.
+- Pin the gateway image and its secure local test launcher to Node.js 26.14.0.
+
 - Publish the host's signed organization identity at `organization.json` and
   preserve the original ICA credential when one is available.
 - Return archived participant JWTs in the W3C envelope without changing the

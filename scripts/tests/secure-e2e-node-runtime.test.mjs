@@ -1,4 +1,4 @@
-// Flow contract: the secure E2E launcher accepts the repository's approved Node 26.13.0 runtime and rejects a different runtime before starting services.
+// Flow contract: the secure E2E launcher accepts the repository's approved Node 26.14.0 runtime and rejects a different runtime before starting services.
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,7 @@ const bashCommand = process.platform === 'win32'
     ].find(existsSync) || 'bash'
   : 'bash';
 
-for (const [version, accepted] of [['v26.13.0', true], ['v24.0.0', false], ['v26.12.0', false]]) {
+for (const [version, accepted] of [['v26.14.0', true], ['v26.13.0', false], ['v24.0.0', false], ['v26.12.0', false]]) {
   test(`secure E2E runtime guard ${accepted ? 'accepts' : 'rejects'} ${version}`, () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'e9-runtime-'));
     try {

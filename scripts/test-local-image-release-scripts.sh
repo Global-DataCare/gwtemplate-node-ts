@@ -363,8 +363,8 @@ if [[ "$(grep -Ec '^RUN npm ci($| )' ./Dockerfile)" -ne 2 ]]; then
   echo 'ERROR: both Docker stages must install the exact lockfile with npm ci.' >&2
   exit 1
 fi
-if [[ "$(grep -Ec '^FROM node:26\.13\.0-alpine($| AS )' ./Dockerfile)" -ne 2 ]]; then
-  echo 'ERROR: builder and runtime Docker stages must pin Node.js 26.13.0.' >&2
+if [[ "$(grep -Ec '^FROM node:26\.14\.0-alpine($| AS )' ./Dockerfile)" -ne 2 ]]; then
+  echo 'ERROR: builder and runtime Docker stages must pin Node.js 26.14.0.' >&2
   exit 1
 fi
 if [[ "$(grep -Ec '^FROM node:26\.13\.0-alpine$' ./chaincode/Dockerfile.ccaas)" -ne 1 ]]; then

@@ -119,17 +119,12 @@ describe('Worker', () => {
     mockKmsService.encodeResponse.mockResolvedValue('encrypted.jwe.string');
     const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    // Step 2. The failed entry is logged once with routing context and the
-    // unchanged OperationOutcome, while normal response encryption continues.
+    // Step 2. The failed entry is logged once with bounded status and without confidential
+    // OperationOutcome diagnostics, while normal response encryption continues.
     await worker.process(jobName, job);
 
     expect(errorLog).toHaveBeenCalledTimes(1);
-    expect(errorLog).toHaveBeenCalledWith('[Worker] bundle entry OperationOutcome', expect.objectContaining({
-      jobName,
-      entryIndex: 1,
-      status: 422,
-      outcome,
-    }));
+    expect(errorLog).toHaveBeenCalledWith('[Worker] bundle entry OperationOutcome', { entryIndex: 1, status: 422 });
     expect(mockKmsService.encodeResponse).toHaveBeenCalledTimes(1);
     errorLog.mockRestore();
   });

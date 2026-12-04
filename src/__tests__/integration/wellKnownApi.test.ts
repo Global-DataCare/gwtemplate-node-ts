@@ -516,6 +516,29 @@ describe('Well-Known Tenant Artifacts API', () => {
     expect(missing.status).toBe(404);
   });
 
+  it('returns the admitted host organization credential with its entire proof set', async () => {
+    const did = testTenant1DidWebHosted;
+    const base = `/host/cds-${EXAMPLE_COVERAGE_SCOPE_EU}/v1/${HostNetworkTypes.Test}/.well-known`;
+    const organization = {
+      '@context': ['https://www.w3.org/ns/credentials/v2', 'https://schema.org'],
+      type: ['VerifiableCredential', 'OrganizationCredential'],
+      issuer: did,
+      credentialSubject: { id: did, '@type': 'Organization' },
+      proof: [
+        { verificationMethod: `${did}#test-key`, jws: 'header..signature' },
+        { verificationMethod: `${did}#test-companion-key`, proofValue: 'zCompanion' },
+      ],
+    };
+    mockTenantsCacheManager.getDidDocument.mockResolvedValue({ id: did } as any);
+    mockTenantsCacheManager.getTenant.mockResolvedValue({
+      didDocument: { id: did }, organizationCredential: organization, claims: testClaimsRegisterTenantExpanded,
+    } as any);
+    const response = await invokeExpress(app, { method: HttpRequestMethods.Get, url: base + '/organization.json' });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.text)).toEqual(organization);
+    expect(mockKmsService.createDetachedJws).not.toHaveBeenCalled();
+  });
+
   it('publishes a provisional host organization statement without issuing one for tenants', async () => {
     const urn = parseTenantUrn(testTenant1IdentifierUrn)!;
     const tenantBase = `/${testTenant1AlternateName}/cds-${urn.jurisdiction}/${urn.version}/${urn.sector}/.well-known`;

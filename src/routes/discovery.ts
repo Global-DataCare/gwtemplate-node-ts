@@ -3,7 +3,7 @@
 // Always create JSDoc, do not use strings inline in keys nor values, use types instead, and reuse the data test examples.
 
 import type { VerifiableCredentialV2 } from 'gdc-common-utils-ts/models/verifiable-credential';
-import { buildHostOrganizationStatement, getParticipantGaiaXCredential, isIssuedOrganizationCredential, readStoredParticipantJwt } from '../utils/organization-discovery-credential';
+import { buildHostOrganizationStatement, getParticipantGaiaXCredential, getSignedHostOrganizationCredential, isIssuedOrganizationCredential, readStoredParticipantJwt } from '../utils/organization-discovery-credential';
 import type { PublicOfferingCatalogManager } from '../managers/PublicOfferingCatalogManager';
 import type { LegacyPublicTenantReader } from '../services/legacy-public-tenant-artifacts';
 import * as express from 'express';
@@ -1092,24 +1092,29 @@ export function createDiscoveryRouter(
    *       '200': { description: Original signed OrganizationCredential with a schema.org Organization subject }
    *       '404': { description: Organization credential unavailable }
    */
-  router.get([`${hostScopedWellKnownPrefix}/organization.json`, `${tenantWellKnownPrefix}/organization.json`], resolveTenant, async (_req, res) => {
-    const vaultId = res.locals.vaultId;
-    const entity = await tenantsCacheManager.getTenant(vaultId);
-    const credential = [entity?.organizationCredential, entity?.governanceVc].find(isIssuedOrganizationCredential);
-    if (credential) return res.json(credential);
-    const statement = vaultId === 'host' ? buildHostOrganizationStatement(entity) : undefined;
-    if (!statement) return res.status(404).type('text').send('Not Found');
-    const kid = await getCredentialSignerKid(vaultId);
-    return res.json({
-      ...statement,
-      proof: [{
-        type: 'JsonWebSignature2020',
-        created: new Date().toISOString(),
-        proofPurpose: 'assertionMethod',
-        verificationMethod: `${statement.issuer}#${kid}`,
-        jws: await kmsService.createDetachedJws(statement, kid, vaultId, 'vc_sign'),
-      }],
-    });
+  router.get([`${hostScopedWellKnownPrefix}/organization.json`, `${tenantWellKnownPrefix}/organization.json`], resolveTenant, async (_req, res, next) => {
+    try {
+      const vaultId = res.locals.vaultId;
+      const entity = await tenantsCacheManager.getTenant(vaultId);
+      const credential = [entity?.organizationCredential, entity?.governanceVc].find(isIssuedOrganizationCredential)
+        ?? (vaultId === 'host' ? getSignedHostOrganizationCredential(entity) : undefined);
+      if (credential) return res.json(credential);
+      const statement = vaultId === 'host' ? buildHostOrganizationStatement(entity) : undefined;
+      if (!statement) return res.status(404).type('text').send('Not Found');
+      const kid = await getCredentialSignerKid(vaultId);
+      return res.json({
+        ...statement,
+        proof: [{
+          type: 'JsonWebSignature2020',
+          created: new Date().toISOString(),
+          proofPurpose: 'assertionMethod',
+          verificationMethod: `${statement.issuer}#${kid}`,
+          jws: await kmsService.createDetachedJws(statement, kid, vaultId, 'vc_sign'),
+        }],
+      });
+    } catch (error) {
+      return next(error);
+    }
   });
 
   // Published Gaia-X declaration with its participant's original detached proof.
