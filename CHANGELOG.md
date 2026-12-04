@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.26.10] - 2026-12-04
+
 - Log early HTTP authentication and authorization rejections with a request ID
   and a bounded cause, while preserving the existing client error response.
 
