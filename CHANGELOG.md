@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Accept the RFC 7638 SHA-256 thumbprint in controller Bearer JWTs when the
+  same key is registered under its RFC 9278 URI for that issuer and tenant.
+
 ## [1.26.10] - 2026-12-04
 
 - Log early HTTP authentication and authorization rejections with a request ID
