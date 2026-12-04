@@ -108,7 +108,7 @@ export async function runOwnedScript(script,args=[],{env=process.env,leaseRoot,b
 }
 if(import.meta.url===pathToFileURL(resolve(process.argv[1]??'')).href){
  try{
-  if(process.version!=='v26.13.0')throw new Error('secure_e2e_node_26_13_required')
+  if(process.version!=='v26.14.0')throw new Error('secure_e2e_node_26_14_required')
   const [mode,...args]=process.argv.slice(2)
   if(mode==='run-script')process.exitCode=await runOwnedScript(args[0],args.slice(1),{leaseRoot:process.env.CORE_E2E_LEASE_ROOT,basePort:process.env.CORE_E2E_PORT_BASE?Number(process.env.CORE_E2E_PORT_BASE):undefined})
   else if(mode==='stop-tree')await stopOwnedTree(args[0],args[1])

@@ -2,18 +2,33 @@ import { ClaimsOrganizationSchemaorg } from 'gdc-common-utils-ts/constants/schem
 import { ActivationCredentialTypes } from 'gdc-common-utils-ts/constants/verifiable-credentials';
 import type { VerifiableCredentialV2 } from 'gdc-common-utils-ts/models/verifiable-credential';
 
-/** Selects the original organization VC from records already admitted by the gateway. */
-export function isIssuedOrganizationCredential(value?: VerifiableCredentialV2): value is VerifiableCredentialV2 {
-  if (!value || !Array.isArray(value.type) || !value.type.includes('OrganizationCredential')
+function isSignedOrganizationCredential(value?: VerifiableCredentialV2): value is VerifiableCredentialV2 {
+  if (!value || !Array.isArray(value.type) || !value.type.includes(ActivationCredentialTypes.OrganizationCredential)
     || !Array.isArray(value['@context']) || !value['@context'].includes('https://schema.org')) return false;
   const subject = value.credentialSubject;
   const proofs = Array.isArray(value.proof) ? value.proof : [value.proof];
   return subject?.['@type'] === 'Organization' && typeof subject.id === 'string'
-    && typeof value.issuer === 'string' && Boolean(value.issuer) && value.issuer !== subject.id
+    && typeof value.issuer === 'string' && Boolean(value.issuer)
     && proofs.some(proof => proof?.verificationMethod?.startsWith(`${value.issuer}#`)
       && Boolean(proof.jws || ('proofValue' in proof && typeof proof.proofValue === 'string' && proof.proofValue)));
 }
 
+
+/** Selects the original ICA-issued organization VC from already admitted records. */
+export function isIssuedOrganizationCredential(value?: VerifiableCredentialV2): value is VerifiableCredentialV2 {
+  return isSignedOrganizationCredential(value) && value.issuer !== value.credentialSubject.id;
+}
+
+/** Selects the admitted host credential intact, including every attached proof. */
+export function getSignedHostOrganizationCredential(entity?: {
+  didDocument?: { id?: string };
+  organizationCredential?: VerifiableCredentialV2;
+}): VerifiableCredentialV2 | undefined {
+  const credential = entity?.organizationCredential;
+  const did = entity?.didDocument?.id;
+  if (did && isSignedOrganizationCredential(credential) && credential.issuer === did
+    && credential.credentialSubject.id === did) return credential;
+}
 
 /** The participant signs its own declaration. Never use an ICA organization VC as a JWT payload here. */
 export function getParticipantGaiaXCredential(entity?: {

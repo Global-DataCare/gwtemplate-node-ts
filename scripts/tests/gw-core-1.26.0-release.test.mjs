@@ -5,9 +5,9 @@ import test from 'node:test'
 
 const root = new URL('../../', import.meta.url)
 
-test('GW and CCAAS release images pin Node 26.13.0', async () => {
+test('GW uses the current Node runtime and CCAAS retains its separate runtime pin', async () => {
   const gatewayDockerfile = await readFile(new URL('Dockerfile', root), 'utf8')
-  const gatewayStages = gatewayDockerfile.match(/^FROM node:26\.13\.0-alpine(?: AS builder)?$/gmu) ?? []
+  const gatewayStages = gatewayDockerfile.match(/^FROM node:26\.14\.0-alpine(?: AS builder)?$/gmu) ?? []
   assert.equal(gatewayStages.length, 2)
   assert.doesNotMatch(gatewayDockerfile, /^FROM node:(?:24|26)-alpine/gmu)
 

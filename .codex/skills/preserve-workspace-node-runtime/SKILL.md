@@ -7,15 +7,15 @@ description: Preserve the approved Node.js 26 workspace runtime and this frozen 
 
 This frozen GW CORE v1 repository extends the canonical workspace
 `preserve-workspace-node-runtime` contract only for runtime compatibility. The
-approved global runtime is Node.js `26.13.0`; this change does not authorize new
+approved Gateway Core runtime is Node.js `26.14.0`; this change does not authorize new
 product behavior in GW CORE.
 
 ## Keep Node 26 active
 
 1. Run `node --version` before the first install, build, test, service, E2E,
    Playwright, release or deployment command and record it with the evidence.
-2. Use the workspace's active Node 26 runtime. The current approved runtime is
-   Node `26.13.0`.
+2. Use the Gateway Core's pinned Node 26 runtime. The current approved runtime is
+   Node `26.14.0`.
 3. Keep the same Node executable and version for every retry and every process
    spawned by that gate.
 
