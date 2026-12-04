@@ -8,7 +8,7 @@ import {
 } from 'gdc-common-utils-ts/constants/http';
 import { GatewayRouteFormats, GatewayRouteSections } from 'gdc-common-utils-ts/constants/gateway-response';
 import { IdentityAuthActions, IdentityAuthRequestFields } from 'gdc-common-utils-ts/constants/identity-auth';
-import { Format, JobAction } from 'gdc-common-utils-ts/constants/Schemas';
+import { Format, JobAction, Resource } from 'gdc-common-utils-ts/constants/Schemas';
 import { BundleTypes } from 'gdc-common-utils-ts/models/bundle-editor-types';
 import express from 'express';
 import request from 'supertest';
@@ -37,6 +37,7 @@ import {
 import { ClaimsOfferSchemaorg, ClaimsOrderSchemaorg } from 'gdc-common-utils-ts/constants/schemaorg';
 import { buildUnsignedJwt } from 'gdc-common-utils-ts/utils/jwt';
 import { getTenantVaultId } from '../../utils/tenant';
+import { AuthRejection } from '../../utils/auth-rejection';
 
 /**
  * Transport security contract: encrypted post-DCR traffic resolves keys by
@@ -1184,6 +1185,50 @@ describe('SECURITY_MODE content-type gates', () => {
     const queuedJob = queueAdapter.addJob.mock.calls[0][1];
     expect(queuedJob.content.meta.bearer.jwt.payload.iss).toBe('did:web:controller.demo.example');
     expect(queuedJob.content.meta.bearer.jwt.payload.vp).toBeDefined();
+  });
+
+  it('correlates a rejected Employee search with its controller rejection in the log', async () => {
+    process.env = {
+      ...previousEnv,
+      SECURITY_MODE: 'compat',
+      DEMO_ALLOW_INSECURE_BEARER: 'false',
+      JSON_LEGACY: 'true',
+    };
+    const diagnostics = 'Controller proof bearer kid is not registered for this tenant.';
+    const appAuthManager = {
+      verifyBearerToken: jest.fn(async () => {
+        throw new AuthRejection(diagnostics, 'controller_key_not_registered');
+      }),
+    };
+    const tenantsCacheManager = {
+      tenantExists: jest.fn(async () => true),
+      findTenantVaultIdByIdentifierValue: jest.fn(),
+      getTenant: jest.fn(async () => ({ status: 'active' })),
+      getCollectionName: jest.fn(async () => EXAMPLE_TENANT_IDENTIFIER),
+    };
+    const { app, queueAdapter } = buildTestApp({ appAuthManager, tenantsCacheManager });
+    const path = `/${EXAMPLE_TENANT_IDENTIFIER}/cds-${EXAMPLE_TENANT_ROUTE_CONTEXT.jurisdiction}/${EXAMPLE_ROUTE_VERSION}/${EXAMPLE_SECTOR}/${GatewayRouteSections.Entity}/${Format.SCHEMA}/${Resource.EMPLOYEE}/${JobAction.SEARCH}`;
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await request(app)
+        .post(path)
+        .set(HttpHeaderNames.Authorization, `${HttpAuthorizationSchemes.Bearer} ${EXAMPLE_DEMO_PORTAL_ID_TOKEN}`)
+        .send({});
+      expect(response.status).toBe(401);
+      expect(response.body.body.issues.issue[0].diagnostics).toContain(diagnostics);
+      expect(response.headers['x-request-id']).toEqual(expect.any(String));
+      const serialized = log.mock.calls.map(([entry]) => String(entry)).find((entry) => entry.includes('http_auth_rejected'));
+      expect(JSON.parse(serialized ?? '{}')).toMatchObject({
+        requestId: response.headers['x-request-id'],
+        reason: 'controller_key_not_registered',
+        status: 401,
+      });
+      expect(serialized).not.toContain(diagnostics);
+      expect(serialized).not.toContain(EXAMPLE_DEMO_PORTAL_ID_TOKEN);
+      expect(queueAdapter.addJob).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('passes the plain-DIDComm meta JWK into controller bearer verification', async () => {
