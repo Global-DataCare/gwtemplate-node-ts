@@ -1,6 +1,7 @@
 // src/managers/AppAuthorizationManager.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 
+import { AuthRejection, authRejectionReason } from '../utils/auth-rejection';
 import { IVaultRepository } from '../database/repositories/vault/vault.repository';
 import { ITokenVerifier, VerificationResult } from '../auth/ITokenVerifier';
 import { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
@@ -124,17 +125,17 @@ export class AppAuthorizationManager {
             const idMessage = idTokenError instanceof Error ? idTokenError.message : String(idTokenError || 'verification failed');
             const vpMessage = vpError instanceof Error ? vpError.message : String(vpError || 'verification failed');
             const smartMessage = smartError instanceof Error ? smartError.message : String(smartError || 'verification failed');
-            throw new ManagerError(
+            throw new AuthRejection(
               `Bearer token is invalid: ${idMessage}; controller proof bearer verification also failed: ${vpMessage}; SMART access token verification also failed: ${smartMessage}`,
-              IssueType.Security,
+              authRejectionReason(vpError),
             );
           }
         }
         const idMessage = idTokenError instanceof Error ? idTokenError.message : String(idTokenError || 'verification failed');
         const vpMessage = vpError instanceof Error ? vpError.message : String(vpError || 'verification failed');
-        throw new ManagerError(
+        throw new AuthRejection(
           `Bearer token is invalid: ${idMessage}; controller proof bearer verification also failed: ${vpMessage}`,
-          IssueType.Security,
+          authRejectionReason(vpError),
         );
       }
     }
@@ -480,7 +481,7 @@ export class AppAuthorizationManager {
 
     const allowed = new Set(['ES256K', 'ES384', 'ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']);
     if (!allowed.has(alg)) {
-      throw new ManagerError(`Unsupported controller proof bearer algorithm '${alg}'.`, IssueType.Security);
+      throw new AuthRejection(`Unsupported controller proof bearer algorithm '${alg}'.`, 'controller_algorithm_unsupported');
     }
 
     const payload = JSON.parse(Content.bytesToStringUTF8(Content.base64ToBytes(parts[1])));
@@ -490,7 +491,7 @@ export class AppAuthorizationManager {
 
     const now = Math.floor(Date.now() / 1000);
     if (payload.exp !== undefined && Number(payload.exp) < now) {
-      throw new ManagerError('Controller proof bearer has expired.', IssueType.Security);
+      throw new AuthRejection('Controller proof bearer has expired.', 'controller_proof_expired');
     }
     if (payload.nbf !== undefined && Number(payload.nbf) > now) {
       throw new ManagerError('Controller proof bearer is not active yet.', IssueType.Security);
@@ -507,9 +508,9 @@ export class AppAuthorizationManager {
       )
       : undefined;
     if (registrationContext && !registeredPublicJwk) {
-      throw new ManagerError(
+      throw new AuthRejection(
         'Controller proof bearer kid is not registered for this tenant.',
-        IssueType.Security,
+        'controller_key_not_registered',
       );
     }
     // Post-DCR verification is always performed with the stored key. A JWK
@@ -529,7 +530,7 @@ export class AppAuthorizationManager {
         await compactVerify(compact, keyLike);
       } catch (error: any) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new ManagerError(`Invalid controller proof bearer signature: ${message}`, IssueType.Security);
+        throw new AuthRejection(`Invalid controller proof bearer signature: ${message}`, 'controller_signature_invalid');
       }
     } else if (alg === 'ES256K' || alg === 'ES384') {
       throw new ManagerError('Controller proof bearer requires one public JWK in its header or decoded request meta for ES256K/ES384 verification.', IssueType.Security);

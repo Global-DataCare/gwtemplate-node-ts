@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Log early HTTP authentication and authorization rejections with a request ID
+  and a bounded cause, while preserving the existing client error response.
+
 - Accept ES256K activation presentations in both signature checks for
   `Organization/_activate`. ICA credential and Clearing House receipt signature
   policies continue to use their own approved algorithms. The explicitly
