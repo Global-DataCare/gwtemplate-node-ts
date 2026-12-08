@@ -33,6 +33,7 @@ import type * as express from 'express';
 import type { Server } from 'http';
 import type { QueueAdapterMem } from '../../adapters/queue-mem';
 import { randomUUID } from 'node:crypto';
+import { calculateJwkThumbprint, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { AppAuthorizationManager } from '../../managers/AppAuthorizationManager';
 import { DefaultActivationTrustAdapter, assertActivationCredentialConsistency } from '../../adapters/activation-trust.adapter';
 import { startServer, resetServerConfig } from '../../server';
@@ -163,9 +164,14 @@ describe('Host activation Offer/Order route story', () => {
 
   beforeAll(async () => {
     resetServerConfig();
-    // This suite isolates Offer/Order routing and mocked ledger writes. Signature,
-    // current-state and issuer trust are proved in the separate verifier suites.
-    jest.spyOn(AppAuthorizationManager.prototype, 'verifyBearerToken').mockResolvedValue({ valid: true, payload: { sub: 'did:web:controller.example.com' } } as any);
+    // Isolate the ICA/ledger and host fixture authorization. Employee search
+    // uses the real bearer verifier against the record created by activation.
+    const verifyBearerToken = AppAuthorizationManager.prototype.verifyBearerToken;
+    jest.spyOn(AppAuthorizationManager.prototype, 'verifyBearerToken').mockImplementation(function (this: AppAuthorizationManager, token, ...options) {
+      return token === 'isolated-route-test'
+        ? Promise.resolve({ valid: true, payload: { sub: 'did:web:controller.example.com' } })
+        : verifyBearerToken.call(this, token, ...options);
+    });
     jest.spyOn(DefaultActivationTrustAdapter.prototype, 'evaluate').mockImplementation(async input => ({
       ...assertActivationCredentialConsistency(input),
       clearingHouse: { acr: 'urn:antifraud:acr:openid4vp:employee', ledgerVerified: true },
@@ -230,9 +236,15 @@ describe('Host activation Offer/Order route story', () => {
    * - validating only the final Order success is not enough, because a BFF/SDK
    *   can only continue if activation exposes the claim explicitly
    */
-  it('legacy _activate-response exposes the canonical Offer identifier in meta.claims and Order reuses that exact value', async () => {
+  it('uses the controller key persisted by legacy activation for Employee search and carries the Offer into Order', async () => {
     const activationPayload = buildActivationPayload() as any;
     const activationUrl = '/host/cds-es/v1/local-network/registry/org.schema/Organization/_activate';
+    const { publicKey, privateKey } = await generateKeyPair('ES256K');
+    const publicJwk = { ...await exportJWK(publicKey), alg: 'ES256K', use: 'sig' };
+    const shortKid = await calculateJwkThumbprint(publicJwk);
+    const canonicalKid = `urn:ietf:params:oauth:jwk-thumbprint:sha-256:${shortKid}`;
+    const meta = activationPayload.meta as { jws: { protected: unknown } };
+    meta.jws.protected = { alg: 'ES256K', kid: shortKid, jwk: { ...publicJwk, kid: shortKid } };
     const keyCallOffset = ensureKeySpy.mock.calls.length;
 
     const activationSubmit = await invokeExpress(app, {
@@ -286,6 +298,51 @@ describe('Host activation Offer/Order route story', () => {
         }),
       }),
     );
+
+    const claims = testClaimsTenant1Registration;
+    const tenantId = claims[ClaimsOrganizationSchemaorg.alternateName];
+    const sector = claims[ClaimsServiceSchemaorg.category];
+    const tenantBase = `/${tenantId}/cds-ES/v1/${sector}`;
+    const readback = await invokeExpress(app, {
+      method: HttpRequestMethods.Get,
+      url: `${tenantBase}/.well-known/tenant-status.json`,
+    });
+    expect(readback.status).toBe(200);
+    const { controllers } = JSON.parse(readback.text);
+    const controller = controllers.find((entry: { kids: { kid: string }[] }) =>
+      entry.kids.some(key => key.kid === canonicalKid));
+    expect(controller).toBeDefined();
+    const searchToken = await new SignJWT({ vp: { verifiableCredential: [] } })
+      .setIssuer(controller.did).setSubject(controller.did)
+      .setIssuedAt().setExpirationTime('5m')
+      .setProtectedHeader({ alg: 'ES256K', kid: shortKid, jwk: publicJwk })
+      .sign(privateKey);
+    const thid = randomUUID();
+    const search = await invokeExpress(app, {
+      method: HttpRequestMethods.Post,
+      url: `${tenantBase}/entity/org.schema/Employee/_search`,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${searchToken}` },
+      body: {
+        thid, jti: thid, iss: controller.did, aud: activationPayload.aud, type: 'application/json',
+        body: { resourceType: 'Bundle', type: 'batch', entry: [{ request: { method: HttpRequestMethods.Get, url: 'Employee' } }] },
+      },
+    });
+    expect({ status: search.status, error: search.status === 202 ? undefined : search.text })
+      .toEqual({ status: 202, error: undefined });
+    await queueAdapter.waitForEmptyQueue();
+    const searchResult = await invokeExpress(app, {
+      method: HttpRequestMethods.Post,
+      url: new URL(search.headers.location, 'http://localhost').pathname,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${searchToken}` },
+      body: { thid },
+    });
+    expect({ status: searchResult.status, error: searchResult.status === 200 ? undefined : searchResult.text })
+      .toEqual({ status: 200, error: undefined });
+    const employeeBundle = JSON.parse(searchResult.text);
+    expect(employeeBundle).toMatchObject({ resourceType: 'Bundle', type: 'searchset' });
+    expect(employeeBundle.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ response: expect.objectContaining({ status: '200' }) }),
+    ]));
 
     const orderPayload = structuredClone(ORGANIZATION_ORDER_REQUEST) as any;
     orderPayload.thid = 'activation-route-order-thid';

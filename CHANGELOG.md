@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Cover legacy controller registration and the resulting Employee search with
+  a signed Bearer using the short key thumbprint.
+
 - Enable organizations to import public dataset and data-service metadata from
   Ocean DDO catalogues for discovery within the data space. Preserve the
   external dataset identifier and expose its access services in the tenant's
