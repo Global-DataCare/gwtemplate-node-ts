@@ -205,9 +205,8 @@ describe('Well-Known DID Discovery API', () => {
     expect(readRegistration({ ...archivedRecord, jwe: { ...archivedRecord.jwe, ciphertext: ciphertext + 'A' } })).toBeUndefined();
     await expect(read(request)).resolves.toMatchObject({ did });
     await expect(read({ ...request, jurisdiction: EXAMPLE_COVERAGE_SCOPE_EU })).resolves.toBeUndefined();
-    vault.get.mockResolvedValueOnce({
-      id: testTenant1VaultId, status: 'active', jwe: { ciphertext: ciphertext + 'A', iv: '_iv_', tag: '_tag_' },
-    });
+    const changedRecord = { ...archivedRecord, jwe: { ...archivedRecord.jwe, ciphertext: ciphertext + 'A' } };
+    vault.get.mockResolvedValueOnce(changedRecord);
     await expect(read(request)).resolves.toBeUndefined();
   });
 

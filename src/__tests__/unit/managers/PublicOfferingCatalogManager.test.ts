@@ -3,7 +3,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { createHash } from 'node:crypto';
 import { readPublicOfferingSubmission } from '../../../shared/public-offering-catalog';
 import { ClaimsOrganizationSchemaorg } from 'gdc-common-utils-ts/constants/schemaorg';
-import type { JobRequest } from 'gdc-common-utils-ts/models/confidential-job';
+import { JobStatus, type JobRequest } from 'gdc-common-utils-ts/models/confidential-job';
 import type { ConfidentialStorageDoc } from 'gdc-common-utils-ts/models/confidential-storage';
 import type { Sector } from 'gdc-common-utils-ts/models/urlPath';
 import { VaultMemRepository } from '../../../database/repositories/vault/vault.mem.repository';
@@ -16,14 +16,15 @@ const controller = 'did:web:controller.example';
 
 
 function job(data: unknown[], tenantId = 'clinic', actor = controller, jurisdiction = 'CA-BC') {
-  return { tenantId, jurisdiction, sector: 'animal-care', section: 'organization', format: 'org.schema',
-    resourceType: 'Catalog', action: '_publish', contentType: 'application/x-www-form-urlencoded', content: { thid: 'catalog-thread', iss: actor, meta: { jws: { signature: 'verified-signature-fixture' }, bearer: { jwt: { payload: { sub: actor } } } }, body: { data } } } as JobRequest;
+  return { id: 'catalog-thread', status: JobStatus.SENT, sequence: 0, createdAtTimestamp: Date.now(),
+    tenantId, jurisdiction, sector: 'animal-care', section: 'organization', format: 'org.schema',
+    resourceType: 'Catalog', action: '_publish', contentType: 'application/x-www-form-urlencoded', content: { thid: 'catalog-thread', jti: 'catalog-thread', iss: actor, aud: 'https://gateway.example', type: 'application/json', meta: { jws: { signature: 'verified-signature-fixture' }, bearer: { jwt: { payload: { sub: actor } } } }, body: { data } } } as JobRequest;
 }
 
 describe('PublicOfferingCatalogManager', () => {
   it('publishes external datasets and withdraws them without changing product listings', async () => {
     const repository = new VaultMemRepository();
-    const protectConfidentialData = jest.fn(async (doc: ConfidentialStorageDoc) => doc);
+    const protectConfidentialData = jest.fn(async (doc: ConfidentialStorageDoc, _vaultId: string) => doc);
     const status = 'active';
     const manager = new PublicOfferingCatalogManager({
       repository, protection: { protectConfidentialData, async protectAttributesNameAndValue() { return [{ name: "protected-name", value: "protected-value" }]; }, async unprotectConfidentialData<T>(doc: ConfidentialStorageDoc) { return doc.content as T; } },
@@ -78,7 +79,7 @@ describe('PublicOfferingCatalogManager', () => {
   it('replaces only the admitted tenant snapshot and preserves it when a later update fails validation', async () => {
     const repository = new VaultMemRepository();
     const put = jest.spyOn(repository, 'put');
-    const protectConfidentialData = jest.fn(async (doc: ConfidentialStorageDoc) => doc);
+    const protectConfidentialData = jest.fn(async (doc: ConfidentialStorageDoc, _vaultId: string) => doc);
     let status = 'active';
     const manager = new PublicOfferingCatalogManager({
       repository, protection: { protectConfidentialData, async protectAttributesNameAndValue() { return [{ name: "protected-name", value: "protected-value" }]; }, async unprotectConfidentialData<T>(doc: ConfidentialStorageDoc) { return doc.content as T; } },

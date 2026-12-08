@@ -1255,8 +1255,11 @@ describe('SECURITY_MODE content-type gates', () => {
       credentials: [],
       extraPayload: { iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 },
     });
-    const kid = computeRfc7638JwkThumbprint(fixture.publicJwk);
-    const registeredKid = toJwkThumbprintSha256Urn(fixture.publicJwk);
+    const { kty, crv, x, y } = fixture.publicJwk;
+    if (kty !== 'EC' || crv !== 'secp256k1' || !x || !y) throw new Error('Expected the ES256K fixture public key');
+    const publicJwk = { kty, crv, x, y } as const;
+    const kid = computeRfc7638JwkThumbprint(publicJwk);
+    const registeredKid = toJwkThumbprintSha256Urn(publicJwk);
     const token = await new SignJWT(fixture.payload).setProtectedHeader({ alg: 'ES256K', kid })
       .sign(await importJWK(fixture.privateJwk, 'ES256K'));
     const collectionName = 'employee-search-test-collection';
