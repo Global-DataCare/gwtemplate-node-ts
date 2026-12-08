@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [1.26.12] - 2026-12-08
 - Include bounded bearer issuer, audience, algorithm and key identifier
   diagnostics in authentication rejection events. Preserve the request ID
   and cause code without logging the token or credential contents.
