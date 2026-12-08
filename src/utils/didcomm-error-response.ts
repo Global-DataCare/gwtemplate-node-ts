@@ -1,3 +1,4 @@
+import { readBearerRejectionContext } from './bearer-rejection-context';
 // src/utils/didcomm-error-response.ts
 // Copyright 2025 Antifraud Services Inc. under the Apache License, Version 2.0.
 import { ResourceTypesFhirR4 } from 'gdc-common-utils-ts/constants/fhir-resource-types';
@@ -100,6 +101,14 @@ export function sendDidcommEarlyError(
       method: req.method,
       route: typeof req.route?.path === 'string' ? req.route.path : undefined,
       status,
+      target: Object.fromEntries(
+        ['tenantId', 'jurisdiction', 'version', 'sector', 'section', 'format', 'resourceType', 'action']
+          .flatMap(key => {
+            const value = req.params?.[key];
+            return typeof value === 'string' && /^[A-Za-z0-9._-]{1,72}$/u.test(value) ? [[key, value]] : [];
+          }),
+      ),
+      bearer: readBearerRejectionContext(req.headers.authorization),
       reason: reason ?? (status === 401 ? 'authentication_rejected' : 'authorization_denied'),
     });
   }

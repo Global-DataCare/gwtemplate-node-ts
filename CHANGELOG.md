@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- Include bounded bearer issuer, audience, algorithm and key identifier
+  diagnostics in authentication rejection events. Preserve the request ID
+  and cause code without logging the token or credential contents.
 
 - Cover legacy controller registration and the resulting Employee search with
   a signed Bearer using the short key thumbprint.

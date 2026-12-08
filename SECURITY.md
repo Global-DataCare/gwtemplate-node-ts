@@ -34,3 +34,19 @@ Current GW linkage convention:
 
 - `Communication` / `CommMsgExtended` timelines are auditable business records, not a substitute for low-level auth, token, or infrastructure logs.
 - Sensitive document retrieval should prefer atomic `DocumentReference` lookup and integrity verification instead of replaying full conversation blobs.
+
+## Authentication rejection diagnostics
+
+Locate `http_auth_rejected` by `requestId` and timestamp. Use its method,
+route or operation, status and reason to identify the failed check. The
+`bearer` object records only diagnostic values from the unverified JWT.
+Public issuers, audiences and standardized key thumbprints are shown directly.
+Other bounded identifiers are represented by SHA-256 digests. The event never
+contains the compact JWT, signature, JWK, subject or verifiable presentation.
+
+For a controller key rejection, compare the reported issuer and key identifier
+with the authoritative registration for the request's tenant. A matching
+thumbprint under a different issuer indicates an issuer-binding discrepancy.
+A matching issuer and thumbprint require checking the tenant's storage lookup
+and the running gateway revision. A single rejected request is not authority
+to change a controller binding or trust policy.

@@ -7,9 +7,16 @@ import { sendDidcommEarlyError } from '../../../utils/didcomm-error-response';
 it('logs safe metadata for a rejection and returns the same request ID and full response detail', () => {
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
+    const issuer = 'did:web:legacy.example.test:employee:public-reference:RESPRSN';
+    const audience = 'https://gateway.example.test';
+    const kid = 'A'.repeat(43);
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const bearer = [encode({ alg: 'ES256K', kid, jwk: { d: 'private-key-example' } }),
+      encode({ iss: issuer, aud: [audience, 'unsafe audience@example.test'], sub: 'person@example.test', vp: 'PRIVATE' }),
+      encode({ signature: 'private-signature-example' })].join('.');
     const req = {
-      headers: { authorization: 'Bearer test-only-secret' },
-      params: {},
+      headers: { authorization: `Bearer ${bearer}` },
+      params: { tenantId: 'VATES-B00000000', jurisdiction: 'ES', sector: 'health-care', resourceType: 'Employee', action: '_search' },
       method: 'POST',
       route: { path: '/:tenantId/entity/:resourceType/:action' },
     } as unknown as Request;
@@ -21,10 +28,15 @@ it('logs safe metadata for a rejection and returns the same request ID and full 
     expect(event).toMatchObject({
       event: 'http_auth_rejected', method: 'POST', route: req.route.path,
       status: 401, reason: 'authentication_rejected',
+      target: req.params,
+      bearer: { source: 'unverified', iss: issuer, aud: [audience], alg: 'ES256K', kid },
     });
     expect(res.setHeader).toHaveBeenCalledWith('X-Request-Id', event.requestId);
     expect(log.mock.calls[0][0]).not.toContain(diagnostics);
-    expect(log.mock.calls[0][0]).not.toContain('test-only-secret');
+    const serialized = String(log.mock.calls[0][0]);
+    for (const secret of [bearer, 'private-key-example', 'private-signature-example', 'person@example.test', 'audience@example.test', 'PRIVATE']) {
+      expect(serialized).not.toContain(secret);
+    }
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       body: expect.objectContaining({ issues: { issue: [expect.objectContaining({ diagnostics })] } }),
     }));
