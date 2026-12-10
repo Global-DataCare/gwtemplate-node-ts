@@ -534,6 +534,8 @@ export class DeviceRegistrationManager implements IJobProcessor {
     profileDid: string;
     authorizedSubjectDid: string;
     authenticatedSubject: string;
+    authenticatedEmail?: string;
+    authenticatedTelephone?: string;
     licenseId: string;
   } {
     const bearer = (params.job.content as any)?.meta?.bearer?.jwt?.payload || {};
@@ -618,6 +620,12 @@ export class DeviceRegistrationManager implements IJobProcessor {
       profileDid,
       authorizedSubjectDid,
       authenticatedSubject,
+      ...(params.license.issuedToEmail
+        ? { authenticatedEmail: String(params.license.issuedToEmail).trim().toLowerCase() }
+        : {}),
+      ...(params.license.issuedToPhone
+        ? { authenticatedTelephone: String(params.license.issuedToPhone).trim() }
+        : {}),
       licenseId: params.licenseDocId,
     };
   }

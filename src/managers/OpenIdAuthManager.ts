@@ -260,6 +260,7 @@ export class OpenIdAuthManager implements IJobProcessor {
           tenantVaultId,
           subject,
           actorIdentifier: actor.identifier,
+          actorDid: actor.sub,
           actorRole: actor.role,
           licenseId: registeredDeviceProfile?.licenseId,
           deviceClientId: registeredDeviceProfile?.clientId,
@@ -630,10 +631,25 @@ export class OpenIdAuthManager implements IJobProcessor {
     tenantVaultId: string;
     subject: string;
     actorIdentifier?: string;
+    actorDid?: string;
     actorRole?: string;
     licenseId?: string;
     deviceClientId?: string;
   }): Promise<DeviceLicense | undefined> {
+    if (input.licenseId && input.deviceClientId) {
+      const authority = await loadRegisteredIndividualMemberAuthority({
+        holder: input.deviceClientId,
+        vaultId: input.tenantVaultId,
+        kmsService: this.kmsService,
+        vaultRepository: this.vaultRepository,
+      });
+      if (authority.licence.id === input.licenseId && authority.profile.authorizedSubjectDid === input.subject
+        && authority.profile.actorDid === input.actorDid
+        && authority.role === normalizeConsentActorRole(input.actorRole || '', 'family')) {
+        return authority.licence;
+      }
+      return undefined;
+    }
     const actorIdentifier = String(input.actorIdentifier || '').trim();
     const actorRole = String(input.actorRole || '').trim().toLowerCase();
     if (!actorIdentifier || !actorRole) return undefined;

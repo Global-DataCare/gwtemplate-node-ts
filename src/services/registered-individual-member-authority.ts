@@ -1,4 +1,5 @@
-import { parseIndividualMemberDidWeb } from 'gdc-common-utils-ts/utils/did';
+import { buildSecureIdValueMember, parseIndividualMemberDidWeb } from 'gdc-common-utils-ts/utils/did';
+import { SecureIdTypesIndividual } from 'gdc-common-utils-ts/constants/identity-identifiers';
 import { summarizeIndividualMemberIdentityCredential, getIndividualMemberIdentitySameAs, getIndividualMemberIdentityTelephone } from 'gdc-common-utils-ts/utils/individual-smart';
 import type { IKmsService } from '../gdc-backend-utils-node/models/IKmsService';
 import type { IVaultRepository } from '../database/repositories/vault/vault.repository';
@@ -25,8 +26,11 @@ export async function loadRegisteredIndividualMemberAuthority(input: IndividualM
   const now = input.now ?? Math.floor(Date.now() / 1000);
   if (licence.id !== profile.licenseId || licence.status !== 'active' || licence.userClass !== LICENSE_USER_CLASS_INDIVIDUAL
     || !Number.isFinite(licence.exp) || licence.exp <= now) throw new Error('Individual member licence is inactive, expired or invalid.');
+  // The licensed individual and the authenticated account are distinct identities.
   if (licence.authorizedSubjectDid !== profile.authorizedSubjectDid || !licence.subjectId
-    || licence.subjectId.replace(/^firebase:/, '') !== String(profile.authenticatedSubject).replace(/^firebase:/, '')) throw new Error('Individual member licence belongs to another subject or person.');
+    || (profile.profileDid && profile.profileDid !== profile.actorDid)) {
+    throw new Error('Individual member licence belongs to another subject or person.');
+  }
   const deviceActive = Array.isArray(licence.deviceBindings)
     ? licence.deviceBindings.some(binding => binding.clientId === input.holder && binding.status === 'active')
     : licence.deviceId === input.holder;
@@ -35,6 +39,27 @@ export async function loadRegisteredIndividualMemberAuthority(input: IndividualM
   const actor = parseIndividualMemberDidWeb(profile.actorDid);
   if (!role || actor.individualDidWeb !== profile.authorizedSubjectDid
     || actor.roleValue.toUpperCase() !== role.split('|').at(-1)) throw new Error('Member relationship does not match the current licensed role and individual.');
+  const email = String(licence.issuedToEmail || '').trim().toLowerCase();
+  const telephone = String(licence.issuedToPhone || '').trim();
+  const licensedMemberIds = [
+    email && buildSecureIdValueMember({ secureIdTypeMember: SecureIdTypesIndividual.Email, privateIdValueMember: email }),
+    telephone && buildSecureIdValueMember({ secureIdTypeMember: SecureIdTypesIndividual.Phone, privateIdValueMember: telephone }),
+  ].filter(Boolean);
+  if (!licensedMemberIds.includes(actor.memberId)) {
+    throw new Error('Member actor contact does not match its current licence.');
+  }
+  if (profile.authenticatedEmail && String(profile.authenticatedEmail).trim().toLowerCase() !== email) {
+    throw new Error('Member registered contact does not match its current licence.');
+  }
+  if (profile.authenticatedTelephone && (!telephone || buildSecureIdValueMember({
+    secureIdTypeMember: SecureIdTypesIndividual.Phone,
+    privateIdValueMember: String(profile.authenticatedTelephone),
+  }) !== buildSecureIdValueMember({
+    secureIdTypeMember: SecureIdTypesIndividual.Phone,
+    privateIdValueMember: telephone,
+  }))) {
+    throw new Error('Member registered contact does not match its current licence.');
+  }
   return { profile, licence, role };
 }
 

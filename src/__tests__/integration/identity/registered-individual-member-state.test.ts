@@ -1,11 +1,12 @@
 // Flow contract: 1) persist encrypted index/custodian tenants, personal licences and system registrations; 2) authenticate a real wallet assertion and canonical SDK VP; 3) issue only the controller's default or the member's consented SMART scope; 4) authenticate the EHR to its own tenant and verify a signed, request-bound response; 5) deny invalid signatures, wrong subjects, expanded scopes and revoked authority; 6) zeroize the owned KMS. No Fabric evidence or mocked authentication is claimed.
 import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
 import { CryptographyService } from 'gdc-common-utils-ts/CryptographyService';
 import { buildIndividualMemberDidWeb } from 'gdc-common-utils-ts/utils/did';
 import { getIndividualMemberIdentityVC, buildIndividualMemberIdentityVpPayload } from 'gdc-common-utils-ts/utils/individual-smart';
 import { getOrganizationDidFromIndividualDid } from 'gdc-common-utils-ts/utils/did-resolution';
 import { ClaimsOrganizationSchemaorg } from 'gdc-common-utils-ts/constants/schemaorg';
-import { EXAMPLE_SUBJECT_DID, EXAMPLE_SUBJECT_DID_SECONDARY, EXAMPLE_ACCOUNT_OWNER_ID, EXAMPLE_CONTROLLER_EMAIL, EXAMPLE_RELATED_PERSON_ROLE, EXAMPLE_RELATED_PERSON_INACTIVE_RELATIONSHIP, EXAMPLE_DEVICE_CLIENT_ID, EXAMPLE_SECURE_ID_VALUE_INDIVIDUAL_CONTROLLER, EXAMPLE_TENANT_ROUTE_CONTEXT } from 'gdc-common-utils-ts/examples/shared';
+import { EXAMPLE_SUBJECT_DID, EXAMPLE_SUBJECT_DID_SECONDARY, EXAMPLE_ACCOUNT_OWNER_ID, EXAMPLE_EMAIL_CONTROLLER_INDIVIDUAL, EXAMPLE_EMAIL_CONTROLLER_ORG, EXAMPLE_PRIVATE_INDIVIDUAL_UUID, EXAMPLE_RELATED_PERSON_ROLE, EXAMPLE_RELATED_PERSON_INACTIVE_RELATIONSHIP, EXAMPLE_DEVICE_CLIENT_ID, EXAMPLE_SECURE_ID_VALUE_INDIVIDUAL_CONTROLLER, EXAMPLE_TENANT_ROUTE_CONTEXT } from 'gdc-common-utils-ts/examples/shared';
 import { AdapterCryptoSdkNode } from '../../../gdc-backend-utils-node/adapters/node/crypto';
 import { KmsService } from '../../../services/KmsService';
 import { TenantsCacheManager } from '../../../managers/TenantsCacheManager';
@@ -41,6 +42,7 @@ it.each([EXAMPLE_RELATED_PERSON_ROLE, EXAMPLE_RELATED_PERSON_INACTIVE_RELATIONSH
       roleType: relationship.slice(0, delimiter), roleValue: relationship.slice(delimiter + 1) });
     const tenantDid = getOrganizationDidFromIndividualDid(actorDid);
     const indexKey = await kms.getPublicVerificationKey(vaultId, undefined, 'comm_sig');
+    assert.ok(indexKey);
     const indexMethod = `${tenantDid}#${indexKey.kid}`;
     const registration = await kms.protectConfidentialData({ id: vaultId, status: 'active', sequence: 0, content: {
       id: vaultId, status: 'active', claims: { ...testClaimsTenant1Registration, [ClaimsOrganizationSchemaorg.alternateName]: route.tenantId },
@@ -48,17 +50,18 @@ it.each([EXAMPLE_RELATED_PERSON_ROLE, EXAMPLE_RELATED_PERSON_INACTIVE_RELATIONSH
     } } as any, 'host');
     await vault.put('test-host-collection', [registration], getEnvSectionId('tenants')); await tenants.refreshTenant(vaultId);
     const walletVault = randomUUID(); await kms.provisionKeys(walletVault); const walletKey = await kms.getPublicVerificationKey(walletVault, undefined, 'comm_sig');
+    assert.ok(walletKey);
     const profile = { clientId: EXAMPLE_DEVICE_CLIENT_ID, actorDid, profileDid: actorDid, authorizedSubjectDid: EXAMPLE_SUBJECT_DID, jwks: { keys: [walletKey] },
       authenticatedSubject: EXAMPLE_ACCOUNT_OWNER_ID, licenseId: randomUUID() };
-    const licence = { id: profile.licenseId, userClass: 'individual', status: 'active', subjectId: profile.authenticatedSubject,
-      authorizedSubjectDid: EXAMPLE_SUBJECT_DID, issuedToRole: relationship, issuedToEmail: EXAMPLE_CONTROLLER_EMAIL, exp: now + 300,
+    const licence = { id: profile.licenseId, userClass: 'individual', status: 'active', subjectId: EXAMPLE_PRIVATE_INDIVIDUAL_UUID,
+      authorizedSubjectDid: EXAMPLE_SUBJECT_DID, issuedToRole: relationship, issuedToEmail: EXAMPLE_EMAIL_CONTROLLER_INDIVIDUAL, exp: now + 300,
       deviceBindings: [{ clientId: profile.clientId, status: 'active' }] };
     const store = async (id: string, section: string, content: Record<string, unknown>) => {
       const encrypted = await kms.protectConfidentialData({ id, status: 'active', sequence: 0, content } as any, vaultId);
       await vault.put(vaultId, [encrypted], getEnvSectionId(section));
     };
     await store(profile.clientId, 'device-profiles', profile); await store(licence.id, 'device-licenses', licence);
-    const credential = getIndividualMemberIdentityVC({ actorDid, subjectDid: EXAMPLE_SUBJECT_DID, relationship, email: EXAMPLE_CONTROLLER_EMAIL });
+    const credential = getIndividualMemberIdentityVC({ actorDid, subjectDid: EXAMPLE_SUBJECT_DID, relationship, email: EXAMPLE_EMAIL_CONTROLLER_INDIVIDUAL });
     const verify = (candidate = credential) => verifyRegisteredIndividualMemberIdentity({ credential: candidate, holder: profile.clientId,
       vaultId, kmsService: kms, vaultRepository: vault, now });
     await expect(verify()).resolves.toMatchObject({ actorDid, subjectDid: EXAMPLE_SUBJECT_DID, acr: 'urn:antifraud:acr:openid4vp:individual' });
@@ -67,7 +70,7 @@ it.each([EXAMPLE_RELATED_PERSON_ROLE, EXAMPLE_RELATED_PERSON_INACTIVE_RELATIONSH
       kmsService: kms, vaultRepository: vault, cryptography: crypto, authorize: (request, identity) => clientAuth.verifyCurrentConsentContext(request, identity) });
     clientAuth = new OpenIdAuthManager(kms, tenants, vault, native, undefined, { cryptography: crypto });
     await expect((clientAuth as any).getActiveMemberLicense({ tenantVaultId: vaultId, subject: EXAMPLE_SUBJECT_DID,
-      actorIdentifier: profile.authenticatedSubject, actorRole: relationship })).resolves.toMatchObject({ id: licence.id });
+      actorIdentifier: profile.authenticatedSubject, actorDid, actorRole: relationship, licenseId: licence.id, deviceClientId: profile.clientId })).resolves.toMatchObject({ id: licence.id });
     const verifyWallet = async () => {
       const assertion = await kms.createCompactJws({ iss: profile.clientId, sub: profile.clientId, aud: tenantDid, iat: now, exp: now + 60, jti: randomUUID() }, walletKey.kid!, walletVault, 'comm_sig');
       const authenticated = await (clientAuth as any).validateClientAssertion({ clientId: profile.clientId, tenantVaultId: vaultId, issuerDid: tenantDid,
@@ -124,6 +127,7 @@ it.each([EXAMPLE_RELATED_PERSON_ROLE, EXAMPLE_RELATED_PERSON_INACTIVE_RELATIONSH
     } } as any, 'host');
     await vault.put('test-host-collection', [custodianRegistration], getEnvSectionId('tenants')); await tenants.refreshTenant(custodianVault);
     const ehrWallet = randomUUID(); await kms.provisionKeys(ehrWallet); const ehrKey = await kms.getPublicVerificationKey(ehrWallet, undefined, 'comm_sig');
+    assert.ok(ehrKey);
     const ehrClientId = randomUUID();
     const ehrProfile = await kms.protectConfidentialData({ id: ehrClientId, status: 'active', sequence: 0,
       content: { clientId: ehrClientId, jwks: { keys: [ehrKey] } } } as any, custodianVault);
@@ -143,6 +147,7 @@ it.each([EXAMPLE_RELATED_PERSON_ROLE, EXAMPLE_RELATED_PERSON_INACTIVE_RELATIONSH
     };
     const ehrResult = await verifyAtEhr(); expect(ehrResult.active).toBe(true);
     const custodianKey = await kms.getPublicVerificationKey(custodianVault, undefined, 'comm_sig');
+    assert.ok(custodianKey);
     expect(await crypto.verifyJws(ehrResult.compactResponse, custodianKey)).toBe(true);
     expect(decodeJwt(ehrResult.compactResponse)).toMatchObject({ iss: custodianDid, aud: ehrClientId,
       token_introspection: { active: true, sub: actorDid, scope: minted.body.scope } });
@@ -165,6 +170,12 @@ it.each([EXAMPLE_RELATED_PERSON_ROLE, EXAMPLE_RELATED_PERSON_INACTIVE_RELATIONSH
       expect((await verifyAtEhr()).active).toBe(true);
     }
     await expect(verify(getIndividualMemberIdentityVC({ actorDid, subjectDid: EXAMPLE_SUBJECT_DID_SECONDARY, relationship }))).rejects.toThrow(/subject|individual/i);
+    await store(licence.id, 'device-licenses', { ...licence, issuedToEmail: EXAMPLE_EMAIL_CONTROLLER_ORG });
+    await expect(verify()).rejects.toThrow(/contact/i);
+    await store(licence.id, 'device-licenses', licence);
+    await store(profile.clientId, 'device-profiles', { ...profile, authenticatedEmail: EXAMPLE_EMAIL_CONTROLLER_ORG });
+    await expect(verify()).rejects.toThrow(/contact/i);
+    await store(profile.clientId, 'device-profiles', profile);
     await store(licence.id, 'device-licenses', { ...licence, issuedToRole: 'ISCO-08|1120' }); await expect(verify()).rejects.toThrow(/role|relationship/i);
     await store(licence.id, 'device-licenses', { ...licence, status: 'inactive' }); await expect(verify()).rejects.toThrow(/inactive|licen/i);
     await store(licence.id, 'device-licenses', { ...licence, exp: now - 1 }); await expect(verify()).rejects.toThrow(/expir|licen/i);

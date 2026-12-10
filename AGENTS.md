@@ -17,7 +17,7 @@ Primary references:
 
 All Node/npm gates follow the repository
 [`preserve-workspace-node-runtime` skill](.codex/skills/preserve-workspace-node-runtime/SKILL.md),
-which is compatible with the Gateway Core Node.js 26.14.0 pin.
+which is compatible with the Gateway Core Node.js 26.15.0 pin.
 
 ## Scope Governance
 1. Keep core GW scope explicit and testable.

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [1.26.13] - Unreleased
+
+- Fix SMART token issuance for registered individual controllers and members by
+  checking the device, licensed contact and individual DID against their own
+  bindings. An account's authenticated subject can differ from the individual's
+  UUID. Existing registrations resolve the licensed contact from their member DID.
+- Update the gateway build and runtime to Node.js 26.15.0 LTS for the December
+  2026 security release.
+
 ## [1.26.12] - 2026-12-08
 - Include bounded bearer issuer, audience, algorithm and key identifier
   diagnostics in authentication rejection events. Preserve the request ID
