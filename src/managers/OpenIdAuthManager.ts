@@ -461,6 +461,7 @@ export class OpenIdAuthManager implements IJobProcessor {
       throw new ManagerError('The matching consent rule expired before the access token could be issued.', IssueType.Forbidden);
     }
     const lifetimeSeconds = tokenExpiration - now;
+    // The tenant issues the access token. The subject is the actor granted access.
     const jwtPayload = {
       iss: issuerDid,
       sub,
